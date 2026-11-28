@@ -28,7 +28,9 @@ async def phone_playback(pg, albums):
     if await pg.locator('.sheet [data-close]').count(): await pg.click('.sheet [data-close]')
     check('service worker in control, phone playback on', await pg.evaluate("!!navigator.serviceWorker.controller && Ahead.phone()"))
     await pg.goto(B+'#/album/'+albums[0]['id']); await pg.wait_for_selector('.track'); await pg.wait_for_timeout(500)
-    if await pg.locator('.sheet [data-close]').count(): await pg.click('.sheet [data-close]')
+    # The welcome sheet can appear a moment after the page: wait for it briefly, or the first click lands on it.
+    try: await pg.wait_for_selector('.sheet [data-close]', timeout=2500); await pg.click('.sheet [data-close]'); await pg.wait_for_timeout(300)
+    except Exception: pass
     await pg.evaluate("""window.__toasts=[]; const tt=window.toast; window.toast=(m)=>{__toasts.push(m); return tt(m)};
       window.__g={ended:0,gaps:[]}; const a=Player.audio;
       a.addEventListener('ended',()=>{__g.ended=performance.now()});

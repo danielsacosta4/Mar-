@@ -64,7 +64,7 @@ async def main():
         print('globe: ranked list', await pg.eval_on_selector_all('.atlas-row', "e=>e.map(x=>x.querySelector('.atlas-name').textContent+' '+x.querySelector('.atlas-count').textContent)"))
         print('globe: selected by default:', await pg.text_content('.atlas-sel h3'), '| artists:', await pg.eval_on_selector_all('.atlas-sel .chip', "e=>e.map(x=>x.textContent)"))
         d0=await pg.get_attribute('.globe .gl-c[data-c="US"]','d'); rot0=await pg.evaluate("Atlas.rot.slice()")
-        await pg.click('.atlas-row[data-c="US"]'); await pg.wait_for_timeout(1000)
+        await pg.click('.atlas-row[data-c="US"]'); await pg.wait_for_timeout(1400)
         box=await pg.locator('.globe').bounding_box(); us=await pg.locator('.globe .gl-c[data-c="US"]').bounding_box()
         print('globe: pick United States from the list ->', await pg.text_content('.atlas-sel h3'), '| globe turned to it:', bool(us and abs((us['x']+us['width']/2)-(box['x']+box['width']/2))<box['width']*0.2), '| marked:', 'on' in (await pg.get_attribute('.globe .gl-c[data-c="US"]','class')))
         await pg.screenshot(path=f'{SP}/r9-globe.png', full_page=False)
@@ -74,7 +74,8 @@ async def main():
         box=await pg.locator('.globe').bounding_box(); cx=box['x']+box['width']/2; cy=box['y']+box['height']/2; r1=await pg.evaluate("Atlas.rot[0]")
         await pg.mouse.move(cx,cy); await pg.mouse.down(); await pg.mouse.move(cx+120,cy,steps=6); await pg.mouse.up(); await pg.wait_for_timeout(300)
         print('globe: drag turns it by', round(await pg.evaluate("Atlas.rot[0]")-r1), 'degrees | still United States:', await pg.text_content('.atlas-sel h3'))
-        await pg.click('.atlas-row[data-c="PT"]'); await pg.wait_for_timeout(900)
+        await pg.click('.atlas-row[data-c="PT"]'); await pg.wait_for_timeout(1300)
+        await pg.click('.atlas-out'); await pg.wait_for_timeout(1100)   # 1.8.5: a pick zooms in; Norway is clicked on the whole globe
         pt=await pg.locator('.globe .gl-c[data-c="NO"]').bounding_box()
         if pt: await pg.mouse.click(pt['x']+pt['width']/2, pt['y']+pt['height']*0.75); await pg.wait_for_timeout(900)
         print('globe: click on Norway ->', await pg.text_content('.atlas-sel h3'))

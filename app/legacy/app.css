@@ -4439,6 +4439,41 @@ input[type=range]:hover::-moz-range-thumb {
   padding: 14px 0 0;
   border-top: 1px solid var(--line);
 }
+.atlas-globe {
+  position: relative;
+}
+.globe.zoomed {
+  outline: 3px solid var(--ink);
+  outline-offset: -3px;
+  touch-action: none;
+}
+.atlas-out {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 12px 0 8px;
+  background: var(--bg);
+  color: var(--ink);
+  border: 2px solid var(--rule);
+  font: 700 11.5px var(--font);
+  text-transform: uppercase;
+  letter-spacing: .1em;
+}
+.atlas-out svg {
+  width: 16px;
+  height: 16px;
+}
+.atlas-out:hover {
+  background: var(--ink);
+  color: var(--bg);
+}
+.touch .atlas-out {
+  height: 44px;
+}
 
 /* ---- iOS 12 stand-ins (added by build/legacy.py) ---- */
 /* Now Playing fills the screen (its inset uses a variable, which esbuild leaves as is). */
