@@ -480,6 +480,12 @@ uses `LANG=C.UTF-8` to avoid locale noise.
   file can't be fetched the coarse map stays. A pick from the list scrolls the globe back into view (on phones the list
   is under it). The globe opens un-zoomed on every visit. `globe-lib.js` now also exports `geoArea` and `feature`.
   Not built: town dots (waiting for the owner's town count), pinch / wheel zoom, labels.
+  Test notes from this release: the "Connect ListenBrainz" sheet is shown 0.6 s after Maré starts, and test_navidrome's
+  `if count(): click` lost that race twice in one run (a click on `.track` "intercepted by sheet-wrap"); it now uses
+  `close_sheet()`, which waits for the sheet. In Chromium the iPhone-rules check "song 1 starts within 2.5 s" can read
+  ~2.6 s for a whole sandbox session (the sound device's state, even after restarting PulseAudio): run the same test
+  against the previous release (`git archive <commit> app`, mock pointed at that folder) before blaming the code; here
+  1.8.4 and 1.8.5 both gave 2.6 s. The owner's server installed 1.8.5 at 18:40 UTC on 28 Nov 2026.
 
 ## Roadmap (agreed with the owner; each needs a plan + go-ahead first)
 
