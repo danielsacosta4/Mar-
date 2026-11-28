@@ -1281,3 +1281,14 @@ input[type="range"]:hover::-moz-range-thumb { opacity: 1; }
 .hc-v.bad { background: var(--accent); border-color: var(--accent); color: #fff; }
 .hc-row p { grid-column: 1 / -1; margin: 0; font: 14px/1.4 var(--font-serif); color: var(--ink-2); }
 .hc-foot { display: flex; gap: 10px; align-items: center; padding: 14px 0 0; border-top: 1px solid var(--line); }
+
+/* ---------- 1.8.5: the globe zooms into the picked country ---------- */
+.atlas-globe { position: relative; }
+.globe.zoomed { outline: 3px solid var(--ink); outline-offset: -3px; touch-action: none; }   /* a square window on the map; a finger pans it both ways */
+.atlas-out {
+  position: absolute; top: 12px; left: 12px; display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 12px 0 8px;
+  background: var(--bg); color: var(--ink); border: 2px solid var(--rule); font: 700 11.5px var(--font); text-transform: uppercase; letter-spacing: .1em;
+}
+.atlas-out svg { width: 16px; height: 16px; }
+.atlas-out:hover { background: var(--ink); color: var(--bg); }
+.touch .atlas-out { height: 44px; }

@@ -276,7 +276,73 @@ const Atlas = {
     const chips = ((cur == null ? void 0 : cur.artists) || []).slice().sort((a, b) => (b.albumCount || 0) - (a.albumCount || 0) || a.name.localeCompare(b.name));
     side.innerHTML = "".concat(cur ? '<div class="atlas-sel"><span class="label">'.concat(cur.code === "-" ? "Not placed" : "Selected", '</span>\n        <h3 class="cond">').concat(esc(this.name(cur.code)), '</h3><p class="atlas-n">').concat(plural(cur.artists.length, "artist"), "</p>\n        ").concat(cur.code === "-" ? '<p class="section-note">MusicBrainz has no country for these, or doesn\'t know them under this name. <button class="btn btn-link" data-act="atlas-retry">Try them again</button></p>' : "", '\n        <div class="chips">').concat(chips.slice(0, 40).map((a) => '<a class="chip" href="#/artist/'.concat(esc(a.id), '">').concat(esc(a.name), "</a>")).join("")).concat(chips.length > 40 ? '<span class="chip chip-more">and '.concat(chips.length - 40, " more</span>") : "", "</div></div>") : "", '\n      <div class="atlas-rank">').concat(shown.map((c, i) => '<button class="atlas-row'.concat(c.code === this.sel ? " on" : "", '" data-act="atlas-pick" data-c="').concat(esc(c.code), '">\n          <span class="atlas-no">').concat(c.code === "-" ? "" : i + 1, '</span><span class="atlas-name">').concat(esc(this.name(c.code)), '</span><span class="atlas-count">').concat(c.artists.length, "</span></button>")).join(""), "\n        ").concat(rows.length > 8 ? '<button class="btn btn-link" data-act="atlas-all">'.concat(this.all ? "Show fewer" : "Show all ".concat(rows.length), "</button>") : "", "</div>");
   },
-  // ----- the globe: an SVG redrawn as it turns -----
+  // ----- the globe: an SVG redrawn as it turns, and (1.8.5) zoomed into the picked country -----
+  zoom: 1,
+  detail: null,
+  detailP: null,
+  flying: false,
+  // The detailed map (Natural Earth 50m): fetched the first time the globe is zoomed, then kept.
+  loadDetail() {
+    if (this.detail) return Promise.resolve(this.detail);
+    if (!this.detailP) {
+      this.detailP = new Promise((res, rej) => {
+        const s = document.createElement("script");
+        s.src = "globe-lib-50.js?v=".concat(window.MARE_VERSION);
+        s.onload = () => {
+          try {
+            const t = window.MareGlobe50, by = {};
+            const rad = Math.PI / 180, near = {};
+            const far = (a, b) => {
+              const p1 = a[1] * rad, p2 = b[1] * rad, dl = (b[0] - a[0]) * rad;
+              return Math.acos(Math.max(-1, Math.min(1, Math.sin(p1) * Math.sin(p2) + Math.cos(p1) * Math.cos(p2) * Math.cos(dl))));
+            };
+            this.lib.feature(t, t.objects.countries).features.forEach((f) => {
+              const code = f.properties.code, g = f.geometry;
+              if (!code || !g) return;
+              const c = this.lib.geoCentroid(g);
+              let reach = 0;
+              (g.type === "Polygon" ? [g.coordinates] : g.coordinates).forEach((poly) => {
+                const ring = poly[0];
+                for (let i = 0; i < ring.length; i += 3) {
+                  const d = far(c, ring[i]);
+                  if (d > reach) reach = d;
+                }
+              });
+              by[code] = g;
+              near[code] = [c, reach];
+            });
+            this.far = far;
+            this.near = near;
+            this.detail = by;
+            res(by);
+          } catch (e) {
+            this.detailP = null;
+            rej(e);
+          }
+        };
+        s.onerror = () => {
+          this.detailP = null;
+          rej(new Error("map"));
+        };
+        document.head.appendChild(s);
+      });
+    }
+    return this.detailP;
+  },
+  // Countries too small for the whole-globe map (Malta, Singapore…) get an outline of their own from the detailed one.
+  ensurePaths() {
+    var _a;
+    if (!this.detail || !((_a = this.land) == null ? void 0 : _a.isConnected)) return;
+    let added = 0;
+    Object.keys(this.detail).forEach((code) => {
+      if (this.byCode.has(code)) return;
+      const entry = [this.path(code), { code, name: "", geo: null }];
+      this.paths.push(entry);
+      this.byCode.set(code, entry[1]);
+      added++;
+    });
+    if (added) this.refresh();
+  },
   globe(host) {
     const G = this.lib, S = this.SIZE, ns = "http://www.w3.org/2000/svg";
     const el = (tag, attrs) => {
@@ -285,19 +351,26 @@ const Atlas = {
       return e;
     };
     const svg = el("svg", { class: "globe", viewBox: "0 0 ".concat(S, " ").concat(S), role: "img", "aria-label": "Globe of your artists by country" });
-    svg.appendChild(el("circle", { class: "gl-sea", cx: S / 2, cy: S / 2, r: this.R }));
+    this.sea = svg.appendChild(el("circle", { class: "gl-sea", cx: S / 2, cy: S / 2, r: this.R }));
     const grat = svg.appendChild(el("path", { class: "gl-grat" }));
     const land = svg.appendChild(el("g", {}));
-    this.paths = G.countries.map((c) => {
-      const p = land.appendChild(el("path", { class: "gl-c", "data-c": c.code }));
+    this.land = land;
+    this.path = (code) => {
+      const p = land.appendChild(el("path", { class: "gl-c", "data-c": code }));
       p.appendChild(el("title"));
-      return [p, c];
-    });
-    svg.appendChild(el("circle", { class: "gl-rim", cx: S / 2, cy: S / 2, r: this.R }));
+      return p;
+    };
+    this.paths = G.countries.map((c) => [this.path(c.code), c]);
+    this.byCode = new Map(G.countries.filter((c) => c.code).map((c) => [c.code, c]));
+    this.rim = svg.appendChild(el("circle", { class: "gl-rim", cx: S / 2, cy: S / 2, r: this.R }));
     host.textContent = "";
     host.appendChild(svg);
+    host.insertAdjacentHTML("beforeend", '<button class="atlas-out" data-act="atlas-out" hidden>'.concat(icon("back"), "Whole globe</button>"));
     this.svg = svg;
     this.grat = grat;
+    this.zoom = 1;
+    this.flying = false;
+    this.ensurePaths();
     this.draw();
     let drag = null;
     svg.addEventListener("pointerdown", (e) => {
@@ -309,10 +382,10 @@ const Atlas = {
       }
     });
     svg.addEventListener("pointermove", (e) => {
-      if (!drag) return;
-      const k = S / (svg.clientWidth || S) * (180 / (Math.PI * this.R)), dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (!drag || this.flying) return;
+      const k = S / (svg.clientWidth || S) * (180 / (Math.PI * this.R * this.zoom)), dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       drag.moved = Math.max(drag.moved, Math.hypot(dx, dy));
-      this.rot = [drag.rot[0] + dx * k, Math.max(-80, Math.min(80, drag.rot[1] - dy * k))];
+      this.rot = [drag.rot[0] + dx * k, Math.max(-85, Math.min(85, drag.rot[1] - dy * k))];
       this.schedule();
     });
     const end = (e) => {
@@ -327,11 +400,50 @@ const Atlas = {
     svg.addEventListener("pointercancel", end);
     if (this.spin) this.turn();
   },
+  projection() {
+    const S = this.SIZE, k = this.zoom;
+    const proj = this.lib.geoOrthographic().scale(this.R * k).translate([S / 2, S / 2]).rotate(this.rot).clipAngle(90);
+    if (k > 1.05) proj.clipExtent([[-30, -30], [S + 30, S + 30]]);
+    return proj;
+  },
+  // The quick drawing, used for every frame while the globe moves: the whole-globe shapes.
   draw() {
-    const G = this.lib, S = this.SIZE;
-    const path = G.geoPath(G.geoOrthographic().scale(this.R).translate([S / 2, S / 2]).rotate(this.rot).clipAngle(90));
-    this.paths.forEach(([el, c]) => el.setAttribute("d", path(c.geo) || ""));
+    var _a;
+    const G = this.lib, k = this.zoom, near = k > 1.05, path = G.geoPath(this.projection());
+    this.sharpId = (this.sharpId || 0) + 1;
+    this.fine = false;
+    this.paths.forEach(([el, c]) => el.setAttribute("d", c.geo && path(c.geo) || ""));
     this.grat.setAttribute("d", path(G.geoGraticule10()) || "");
+    this.sea.setAttribute("r", this.R * k);
+    this.rim.setAttribute("r", this.R * k);
+    this.svg.classList.toggle("zoomed", near);
+    const out = (_a = this.svg.parentNode) == null ? void 0 : _a.querySelector(".atlas-out");
+    if (out) out.hidden = !near;
+  },
+  // Zoomed in and standing still: the countries in the frame are redrawn from the detailed map, the selected one
+  // first, a few milliseconds per frame so a slow phone never stutters over it.
+  sharpen() {
+    var _a;
+    if (!this.detail || this.zoom <= 1.05 || this.flying || !((_a = this.svg) == null ? void 0 : _a.isConnected)) return;
+    const S = this.SIZE, id = this.sharpId = (this.sharpId || 0) + 1, path = this.lib.geoPath(this.projection());
+    const centre = [-this.rot[0], -this.rot[1]], view = Math.asin(Math.min(1, (S * 0.7072 + 30) / (this.R * this.zoom)));
+    const todo = this.paths.filter(([, c]) => {
+      const n = this.near[c.code];
+      return n && this.far(centre, n[0]) <= view + n[1] + 0.02;
+    }).sort((a, b) => (b[1].code === this.sel) - (a[1].code === this.sel));
+    let i = 0;
+    const step = () => {
+      var _a2;
+      if (id !== this.sharpId || !((_a2 = this.svg) == null ? void 0 : _a2.isConnected)) return;
+      const t0 = performance.now();
+      while (i < todo.length && performance.now() - t0 < 8) {
+        const [el, c] = todo[i++];
+        el.setAttribute("d", path(this.detail[c.code]) || "");
+      }
+      if (i < todo.length) requestAnimationFrame(step);
+      else this.fine = true;
+    };
+    step();
   },
   schedule() {
     if (!this.raf) this.raf = requestAnimationFrame(() => {
@@ -339,6 +451,8 @@ const Atlas = {
       this.raf = 0;
       if ((_a = this.svg) == null ? void 0 : _a.isConnected) this.draw();
     });
+    clearTimeout(this.still);
+    if (this.zoom > 1.05) this.still = setTimeout(() => this.sharpen(), 150);
   },
   // Turns slowly by itself until it is touched.
   turn() {
@@ -355,30 +469,96 @@ const Atlas = {
     };
     requestAnimationFrame(step);
   },
-  // Select a country (from the globe or the list) and turn the globe to face it.
+  // A country's main part: the largest of its pieces (France without Guiana, the USA without Alaska and Hawaii).
+  main(geo) {
+    if (geo.type !== "MultiPolygon") return geo;
+    let best = null, most = -1;
+    geo.coordinates.forEach((coordinates) => {
+      const p = { type: "Polygon", coordinates }, a = this.lib.geoArea(p);
+      if (a > most) {
+        most = a;
+        best = p;
+      }
+    });
+    return best;
+  },
+  // Where to turn and how far to zoom so that the country fills about 70% of the frame.
+  target(code) {
+    var _a;
+    const G = this.lib, S = this.SIZE, geo = this.detail && this.detail[code] || ((_a = this.byCode.get(code)) == null ? void 0 : _a.geo);
+    if (!geo) return null;
+    const m = this.main(geo), c = G.geoCentroid(m), rot = [-c[0], Math.max(-85, Math.min(85, -c[1]))];
+    const b = G.geoPath(G.geoOrthographic().scale(this.R).translate([S / 2, S / 2]).rotate(rot).clipAngle(90)).bounds(m);
+    const size = Math.max(b[1][0] - b[0][0], b[1][1] - b[0][1], 1);
+    return { rot, zoom: Math.max(1.15, Math.min(40, 0.7 * S / size)) };
+  },
+  // One movement for turning and zooming; the zoom grows evenly to the eye (by ratio, not by amount).
+  fly(to, ms, done) {
+    const from = { rot: this.rot.slice(), zoom: this.zoom }, id = this.flight = (this.flight || 0) + 1;
+    const d0 = ((to.rot[0] - from.rot[0]) % 360 + 540) % 360 - 180;
+    const t0 = performance.now();
+    this.flying = true;
+    clearTimeout(this.still);
+    const go = (t) => {
+      var _a;
+      if (id !== this.flight) return;
+      if (!((_a = this.svg) == null ? void 0 : _a.isConnected)) {
+        this.flying = false;
+        return;
+      }
+      const k = Math.min(1, (t - t0) / ms), e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+      this.rot = [from.rot[0] + d0 * e, from.rot[1] + (to.rot[1] - from.rot[1]) * e];
+      this.zoom = from.zoom * Math.pow(to.zoom / from.zoom, e);
+      if (k < 1) {
+        this.draw();
+        requestAnimationFrame(go);
+        return;
+      }
+      this.flying = false;
+      this.zoom = to.zoom;
+      this.draw();
+      this.sharpen();
+      if (done) done();
+    };
+    requestAnimationFrame(go);
+  },
+  // Select a country (from the globe or the list): the globe turns to it and zooms in.
   pick(code) {
     var _a, _b;
     this.sel = code;
     this.spin = false;
     this.refresh();
-    const c = (_a = this.lib) == null ? void 0 : _a.countries.find((x) => x.code === code);
-    if (!c || !((_b = this.svg) == null ? void 0 : _b.isConnected)) return;
-    const [lon, lat] = this.lib.geoCentroid(c.geo), from = this.rot.slice();
-    const to = [-lon, Math.max(-60, Math.min(60, -lat))];
-    let d0 = ((to[0] - from[0]) % 360 + 540) % 360 - 180;
-    const t0 = performance.now();
-    const go = (t) => {
+    if (!((_a = this.svg) == null ? void 0 : _a.isConnected) || !code || code === "-") return;
+    const go = () => {
       var _a2;
-      const k = Math.min(1, (t - t0) / 600), e = 1 - (1 - k) ** 3;
-      this.rot = [from[0] + d0 * e, from[1] + (to[1] - from[1]) * e];
-      if ((_a2 = this.svg) == null ? void 0 : _a2.isConnected) this.draw();
-      if (k < 1 && this.sel === code) requestAnimationFrame(go);
+      const to = this.sel === code && ((_a2 = this.svg) == null ? void 0 : _a2.isConnected) && this.target(code);
+      if (to) this.fly(to, 850);
     };
-    requestAnimationFrame(go);
+    const detail = this.loadDetail().then(() => this.ensurePaths());
+    if ((_b = this.byCode.get(code)) == null ? void 0 : _b.geo) {
+      go();
+      detail.then(() => {
+        if (this.sel === code) this.sharpen();
+      }).catch(() => {
+      });
+    } else detail.then(go).catch(() => {
+    });
+  },
+  zoomOut() {
+    var _a;
+    if (!((_a = this.svg) == null ? void 0 : _a.isConnected) || this.zoom <= 1.05) return;
+    this.fly({ rot: [this.rot[0], Math.max(-60, Math.min(60, this.rot[1]))], zoom: 1 }, 700);
   }
 };
 Object.assign(actions, {
-  "atlas-pick": (el) => Atlas.pick(el.dataset.c),
+  // From the list: on a phone the list sits under the globe, so bring the globe back on screen to see it fly there.
+  "atlas-pick": (el) => {
+    var _a, _b;
+    Atlas.pick(el.dataset.c);
+    const g = ((_a = Atlas.svg) == null ? void 0 : _a.isConnected) && el.dataset.c !== "-" ? Atlas.svg.getBoundingClientRect() : null;
+    if (g && (g.top < 0 || g.bottom > innerHeight)) (_b = Atlas.svg.closest(".atlas")) == null ? void 0 : _b.scrollIntoView({ block: "start", behavior: "smooth" });
+  },
+  "atlas-out": () => Atlas.zoomOut(),
   "atlas-all": () => {
     Atlas.all = !Atlas.all;
     Atlas.side();
@@ -389,6 +569,10 @@ Object.assign(actions, {
     Geo.retry(() => Atlas.onProgress());
     Atlas.onProgress();
   }
+});
+document.addEventListener("keydown", (e) => {
+  var _a, _b;
+  if (e.key === "Escape" && Atlas.zoom > 1.05 && ((_a = Atlas.svg) == null ? void 0 : _a.isConnected) && ((_b = $("#np")) == null ? void 0 : _b.hidden) !== false && !$(".sheet")) Atlas.zoomOut();
 });
 window.Geo = Geo;
 window.Atlas = Atlas;
