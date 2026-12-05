@@ -139,6 +139,14 @@ caddyfile() {   # caddyfile NAVIDROME_URL
 		}
 	}
 
+	# Where the library's artists are from, looked up by this container itself (mare-geo) for every device.
+	# It lives outside the app folder, so an update can't remove it; a 404 until the lookups are set up.
+	handle /geo.json {
+		root * /var/lib/mare/geo
+		header Cache-Control "no-cache"
+		file_server
+	}
+
 	# The app.
 	handle {
 		root * /var/www/mare
@@ -205,6 +213,41 @@ updater_timer() {
 }
 
 # Write the updater into the container's file system (ROOT is only non-empty in tests) and switch its timer on or off.
+# ---- Globe lookups on the server (1.9.0): /usr/local/bin/mare-geo (build/mare-geo.py, put in here by build.sh),
+# run every hour as the user "mare". It asks MusicBrainz where the library's artists are from, once for all devices.
+geo_script() {
+  cat <<'MARE_GEO_PY'
+__GEO_SCRIPT__
+MARE_GEO_PY
+}
+geo_service() {
+  printf '%s\n' '[Unit]' "Description=Maré: look up where the library's artists are from" 'After=network-online.target' '' \
+    '[Service]' 'Type=oneshot' 'User=mare' 'NoNewPrivileges=yes' 'ExecStart=/usr/bin/python3 /usr/local/bin/mare-geo'
+}
+geo_timer() {
+  printf '%s\n' '[Unit]' 'Description=Maré: hourly artist lookups' '' \
+    '[Timer]' 'OnBootSec=3min' 'OnUnitActiveSec=1h' 'RandomizedDelaySec=5min' '' '[Install]' 'WantedBy=timers.target'
+}
+# Inside the container (or a test root): the job's files, its user and its folder. The timer only runs when a login
+# has been saved (by the host command) and Python is there. An update never asks for the login or changes it.
+install_geo_local() {
+  local root=${MARE_ROOT:-}
+  mkdir -p "$root/usr/local/bin" "$root/etc/systemd/system" "$root/var/lib/mare/geo"
+  geo_script >"$root/usr/local/bin/mare-geo"; chmod 755 "$root/usr/local/bin/mare-geo"
+  geo_service >"$root/etc/systemd/system/mare-geo.service"
+  geo_timer >"$root/etc/systemd/system/mare-geo.timer"
+  if [[ -z $root ]]; then
+    id mare >/dev/null 2>&1 || useradd -r -s /usr/sbin/nologin -d /var/lib/mare mare >/dev/null 2>&1 || true
+    chown mare: /var/lib/mare/geo 2>/dev/null || true
+    chmod 755 /var/lib/mare /var/lib/mare/geo 2>/dev/null || true
+    chmod 644 /etc/mare.conf 2>/dev/null || true     # the job (user "mare") reads the Navidrome address from it
+    if [[ -f /etc/mare-navidrome ]]; then chown mare: /etc/mare-navidrome 2>/dev/null || true; chmod 600 /etc/mare-navidrome; fi
+  fi
+  systemctl daemon-reload >/dev/null 2>&1 || true
+  if [[ -s $root/etc/mare-navidrome ]] && { [[ -n $root ]] || command -v python3 >/dev/null 2>&1; }; then
+    systemctl enable -q --now mare-geo.timer >/dev/null 2>&1 || true
+  else systemctl disable -q --now mare-geo.timer >/dev/null 2>&1 || true; fi
+}
 install_updater_local() {   # install_updater_local AUTOUPDATE
   local root=${MARE_ROOT:-}
   mkdir -p "$root/usr/local/bin" "$root/etc/systemd/system" "$root/var/lib/mare"
@@ -260,6 +303,7 @@ apply_local() {
   write_conf "$nav" "$new" "$pin" "$auto" >"$conf"
   rm -rf "$www/mare.old" "$cf.old" "$root/var/lib/mare/failed"
   install_updater_local "$auto"
+  install_geo_local
   status "$new" updated "Updated from ${was:-an earlier version}"
   echo "mare-update: installed $new (was ${was:-?})"
 }
@@ -279,6 +323,63 @@ push_updater() {   # push_updater CTID
     else systemctl disable -q --now mare-update.timer >/dev/null 2>&1 || true; fi
     systemctl start --no-block mare-update.service >/dev/null 2>&1 || true"
   rm -rf "$tmp"
+}
+# The server can look up where the artists are from once, for every device. It needs a Navidrome login for that.
+# Only the user name and the one-way token Navidrome's own login uses are kept; the password itself is not.
+GEO_LOGIN_FILE=""; GEO_USER=""
+ask_geo_login() {   # ask_geo_login CTID NAVIDROME_URL
+  local id=$1 nav=$2 have user="" pass="" salt token
+  have=$(pct exec "$id" -- sh -c '. /etc/mare-navidrome 2>/dev/null; printf %s "${NAV_USER:-}"' 2>/dev/null || true)
+  if [[ -n $have ]]; then
+    GEO_USER=$have
+    yesno "The globe's lookups run on this server as Navidrome user \"$have\". Change that login?" N || return 0
+  else
+    echo "  ${D}Maré can find out where your artists are from once, on this server, for all your devices.${N}"
+    echo "  ${D}It needs a Navidrome login for that: your own, or a separate user. Just press Enter to skip.${N}"
+  fi
+  read -r -p "  Navidrome user for the lookups ${D}[skip]${N}: " user </dev/tty || true
+  [[ -n $user ]] || return 0
+  read -r -s -p "  Password for $user ${D}(not shown, and not kept)${N}: " pass </dev/tty || true
+  echo
+  salt=$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')
+  token=$(printf '%s%s' "$pass" "$salt" | md5sum | cut -d' ' -f1); pass=""
+  if pct exec "$id" -- curl -fsSk -m 10 -G "$nav/rest/ping.view" --data-urlencode "u=$user" --data-urlencode "t=$token" \
+       --data-urlencode "s=$salt" -d v=1.16.1 -d c=Mare -d f=json 2>/dev/null | grep -Eq '"status" *: *"ok"'; then
+    GEO_LOGIN_FILE=$(mktemp); chmod 600 "$GEO_LOGIN_FILE"
+    printf 'NAV_USER=%q\nNAV_TOKEN=%q\nNAV_SALT=%q\n' "$user" "$token" "$salt" >"$GEO_LOGIN_FILE"
+    GEO_USER=$user
+    ok "Navidrome accepts that login"
+  else
+    warn "Navidrome didn't accept that login, so nothing was saved. Run this command again to retry."
+  fi
+}
+push_geo() {   # push_geo CTID: the job's files, a login just given (if any), Python when a login exists
+  local id=$1 tmp
+  tmp=$(mktemp -d)
+  geo_script >"$tmp/mare-geo"; geo_service >"$tmp/mare-geo.service"; geo_timer >"$tmp/mare-geo.timer"
+  pct push "$id" "$tmp/mare-geo" /usr/local/bin/mare-geo
+  pct push "$id" "$tmp/mare-geo.service" /etc/systemd/system/mare-geo.service
+  pct push "$id" "$tmp/mare-geo.timer" /etc/systemd/system/mare-geo.timer
+  if [[ -n $GEO_LOGIN_FILE ]]; then pct push "$id" "$GEO_LOGIN_FILE" /etc/mare-navidrome; rm -f "$GEO_LOGIN_FILE"; GEO_LOGIN_FILE=""; fi
+  pct exec "$id" -- sh -c '
+    chmod 755 /usr/local/bin/mare-geo
+    id mare >/dev/null 2>&1 || useradd -r -s /usr/sbin/nologin -d /var/lib/mare mare >/dev/null 2>&1 || true
+    mkdir -p /var/lib/mare/geo; chown mare: /var/lib/mare/geo 2>/dev/null || true; chmod 755 /var/lib/mare /var/lib/mare/geo
+    chmod 644 /etc/mare.conf 2>/dev/null || true
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    if [ -s /etc/mare-navidrome ]; then
+      chown mare: /etc/mare-navidrome 2>/dev/null || true; chmod 600 /etc/mare-navidrome
+      command -v python3 >/dev/null 2>&1 || { export DEBIAN_FRONTEND=noninteractive; apt-get update -qq >/dev/null 2>&1; apt-get install -y -qq python3 >/dev/null 2>&1 || true; }
+      if command -v python3 >/dev/null 2>&1; then
+        systemctl enable -q --now mare-geo.timer >/dev/null 2>&1 || true
+        systemctl start --no-block mare-geo.service >/dev/null 2>&1 || true
+      fi
+    else systemctl disable -q --now mare-geo.timer >/dev/null 2>&1 || true; fi'
+  rm -rf "$tmp"
+}
+geo_line() {
+  if [[ -n $GEO_USER ]]; then echo "by this server, as Navidrome user \"$GEO_USER\"; the first pass takes a second per artist"
+  else echo "in each browser (no login given; run this command again to change that)"; fi
 }
 updates_line() {
   if [[ $MARE_AUTOUPDATE != 1 ]]; then echo "automatic updates are off; run this command again to update"
@@ -380,11 +481,14 @@ if [[ -n $EXISTING ]]; then
       ask NAV "Navidrome address (e.g. 192.168.1.40:4533)" "${NAV:-}"
       NAV=$(normalise_url "$NAV")
     fi
+    ask_geo_login "$EXISTING" "$NAV"
     step "Updating"
     push_app "$EXISTING" "$NAV"
     push_updater "$EXISTING"
+    push_geo "$EXISTING"
     ok "Maré v$APP_VERSION installed"
     ok "Updates: $(updates_line)"
+    ok "Globe lookups: $(geo_line)"
     navidrome_report "$EXISTING" "$NAV"
     IP=$(ct_ip "$EXISTING")
     printf '\n  %s\n  Open: http://%s\n\n' "${G}${B}Done.${N}" "${IP:-<container IP>}"
@@ -466,8 +570,9 @@ push_updater "$CTID"
 ok "App installed and Caddy configured"
 
 step "Checking"
-if check_navidrome "$CTID" "$NAV"; then ok "Navidrome answers at $NAV"
+if check_navidrome "$CTID" "$NAV"; then ok "Navidrome answers at $NAV"; ask_geo_login "$CTID" "$NAV"
 else warn "Navidrome didn't answer at $NAV — the app will load, but sign-in will fail until it does. Run the script again to change the address."; fi
+push_geo "$CTID"
 
 IP=""
 for _ in $(seq 1 10); do IP=$(ct_ip "$CTID"); [[ -n $IP ]] && break; sleep 2; done
@@ -486,6 +591,7 @@ cat <<EOF
   Open        http://${IP:-<container IP>}
   NPMplus     point your music subdomain at http://${IP:-<container IP>} port 80
   Updates     $(updates_line)
+  Globe       lookups $(geo_line)
   Container   $CTID ($HOSTNAME_CT)
 
 EOF

@@ -648,8 +648,10 @@ songMenu = function (anchor, s) {
       <h2 class="set-group">Maré</h2>
       <div class="set-row"><div><h3>Updates</h3><p class="upd-line">Version ${esc(window.MARE_VERSION)}.</p></div>
         <div class="set-actions"><button class="btn" data-reload hidden>Reload</button></div></div>
+      <div class="set-row"><div><h3>Globe lookups</h3><p class="geo-line">Where your artists are from, on the Collection page.</p></div></div>
       <h2 class="set-group">Account</h2>`);
     updateStatus(box);
+    geoStatus(box);
     $('[data-playlog]', box).addEventListener('click', (e) => {
       const out = $('.playlog', box);
       out.hidden = !out.hidden;
@@ -791,6 +793,20 @@ async function updateStatus(box) {
   }[j.state] || '';
   if (j.installed && j.installed !== v) { line.textContent = `Version ${j.installed} is installed; this window still shows ${v}. Reload to use the new one.`; btn.hidden = false; }
   else line.textContent = `Version ${v}. ${text}`;
+}
+
+// Who looks up where the artists are from: the Maré server once for every device (1.9.0), or each browser for itself.
+async function geoStatus(box) {
+  const line = $('.geo-line', box);
+  if (!line || !window.Geo) return;
+  await Geo.sync();
+  if (!line.isConnected) return;
+  const srv = Geo.server;
+  if (!srv) { line.textContent = 'Done in each browser by itself. Your Maré server can do them once for all your devices: run the install command on the Proxmox host again and give it a Navidrome login when it asks.'; return; }
+  const when = srv.at ? new Date(srv.at).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+  const done = Math.max(0, (srv.total || 0) - (srv.pending || 0));
+  line.textContent = srv.state === 'failed' ? `Your Maré server does them, but its last run failed: ${srv.note || 'no reason given.'} (${when})`
+    : `Done by your Maré server for all your devices: ${done.toLocaleString()} of ${(srv.total || 0).toLocaleString()} artists${srv.pending ? ', still going' : ''}. Last run ${when}.`;
 }
 
 // Everything worth knowing about playback problems on this device, as plain text to paste (no passwords or tokens).

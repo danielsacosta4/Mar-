@@ -1,7 +1,7 @@
 import time
 import json, io, math, struct, random, hashlib, sys, os
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import urlparse, parse_qs, unquote
 from PIL import Image, ImageDraw
 ROOT = sys.argv[1]
 random.seed(4)
@@ -242,6 +242,7 @@ def lb2(s,u):
 H.lb=lb2
 def mb(s,u):
     p=u.path[4:]; q={k:v[0] for k,v in parse_qs(u.query).items()}; log.append('MB '+p+' '+u.query)
+    if STATE.get('mbbusy'): s.send_response(503); s.end_headers(); return
     if p=='artist':
         name=q['query'].split('"')[1]
         # Countries the way MusicBrainz gives them: most artists carry one; ar4 is a person filed under a city (the
@@ -283,6 +284,14 @@ def do_GET(s):
     if u.path=='/__sent': return s.send_json(SENT)
     if u.path=='/__down': STATE['down']=u.query=='1'; return s.send_json(STATE)
     if u.path=='/__real': STATE['real']=u.query=='1'; return s.send_json(STATE)
+    # 1.9.0: /geo.json is what the container's mare-geo job writes. /__geo?<file> serves that file there, /__geo? none (404,
+    # like a server where the lookups aren't set up). /__mbbusy?1 makes "MusicBrainz" answer 503 to everything.
+    if u.path=='/__geo': STATE['geo']=unquote(u.query); return s.send_json(STATE)
+    if u.path=='/__mbbusy': STATE['mbbusy']=u.query=='1'; return s.send_json(STATE)
+    if u.path=='/geo.json':
+        f=STATE.get('geo')
+        if not f or not os.path.exists(f): s.send_response(404); s.end_headers(); return
+        data=open(f,'rb').read(); s.send_response(200); s.send_header('Content-Type','application/json'); s.send_header('Cache-Control','no-cache'); s.send_header('Content-Length',str(len(data))); s.end_headers(); return s.wfile.write(data)
     if u.path=='/__hires': STATE['hires']=u.query=='1'; return s.send_json({**STATE,'kinds':HIRES})
     if u.path=='/__log': return s.send_json(log)
     if u.path=='/mbo/userinfo': return s.send_json({"sub":"modren12mb"})

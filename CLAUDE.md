@@ -61,13 +61,16 @@ app/            The web app (static files, no framework, no build step needed to
 build/
   mare.sh.in    Installer template (bash). __VERSION__ is replaced. The installer downloads the app from GitHub.
   build.sh      build/build.sh <version>  -> checks the scripts and versions, writes app/legacy/ and ./mare.sh
+  mare-geo.py   1.9.0: the globe's server job (Python 3, standard library only). build.sh puts it inside mare.sh
+                (`geo_script()`), which installs it as /usr/local/bin/mare-geo. Same rules as `Geo` in app/atlas.js:
+                change both together.
   globe.sh      Rebuilds app/globe-lib.js from npm packages (d3-geo, topojson-client, world-atlas, i18n-iso-countries).
   legacy.py     iOS 12 stand-ins added to legacy/app.css (clamp → max/min, square covers, NP cover size, inset, color-mix)
 test/
   mock_server.py  Mock Navidrome (/rest) + ListenBrainz (/lb/1) + static files, port 8765. User demo / secret
   test_*.py       Playwright browser tests (desktop + mobile, light + dark); screenshots to test-output/
                   (core, discovery, round3 = playlists/downloads/offline, round4 = collection + ratings + player bar,
-                  round5 = shopping list + time machine, round6 = Moments, round7 = front page cache + play counts + ratings sync, round8 = iPhone player (tap-to-seek, reload position, ahead copies offline), round9 = three dots + shuffle + globe, round10 = iPhone after a call + phone audit fixes, round11 = hi-res sample check + towns for the globe (needs ffmpeg), round12 = the globe's zoom, mobile = long phone session (stops, skips, long tasks), legacy = the iOS 12 copy; the mock also answers /mb/* like MusicBrainz)
+                  round5 = shopping list + time machine, round6 = Moments, round7 = front page cache + play counts + ratings sync, round8 = iPhone player (tap-to-seek, reload position, ahead copies offline), round9 = three dots + shuffle + globe, round10 = iPhone after a call + phone audit fixes, round11 = hi-res sample check + towns for the globe (needs ffmpeg), round12 = the globe's zoom, round13 = the server's globe job and the app reading its file, mobile = long phone session (stops, skips, long tasks), legacy = the iOS 12 copy; the mock also answers /mb/* like MusicBrainz)
   browser.py      Picks the browser for every suite: MARE_BROWSER=chromium (default; finds /opt/pw-browsers/chromium by
                   itself), firefox (the owner's desktop browser) or webkit (Safari's engine). Install with
                   `pip install playwright==1.65.2`, `playwright install webkit firefox`, `playwright install-deps webkit`
@@ -101,6 +104,7 @@ so every patch is in place before the first render (offline, the ping fails fast
 - **Auth**: Subsonic token auth (`t = md5(password + salt)`), session in localStorage `mare.session`.
   `API.base` is empty when served by the Maré container (same origin; Caddy proxies `/rest/*` to Navidrome).
 - **Caddy routes** (written by mare.sh): `/rest/*` → Navidrome (optional BaseUrl rewrite, streaming flush),
+  `/geo.json` → `/var/lib/mare/geo` (1.9.0, the server's own artist lookups),
   `/lb/*` → `https://api.listenbrainz.org` (prefix stripped, so the browser never needs CORS), `/mb/*` →
   `https://musicbrainz.org/ws/2/*` with a `Mare/<version>` User-Agent (MusicBrainz requires one), everything else → app
   with `index.html` fallback. App shell files (`/`, `*.js`, `*.css`, manifest) are served `Cache-Control: no-cache`.
@@ -486,6 +490,33 @@ uses `LANG=C.UTF-8` to avoid locale noise.
   ~2.6 s for a whole sandbox session (the sound device's state, even after restarting PulseAudio): run the same test
   against the previous release (`git archive <commit> app`, mock pointed at that folder) before blaming the code; here
   1.8.4 and 1.8.5 both gave 2.6 s. The owner's server installed 1.8.5 at 18:40 UTC on 28 Nov 2026.
+- **1.9.0** "the server looks up the artists" (the owner: "still updating device by device"; chose the server, with
+  their own Navidrome login). The first job the container does on library data, kept as a timer job like the updater,
+  not a daemon. **Job:** `build/mare-geo.py` → `/usr/local/bin/mare-geo`, `mare-geo.service` (oneshot, `User=mare`,
+  `NoNewPrivileges`; no namespace sandboxing, which can fail in an LXC) + `mare-geo.timer` (hourly, 3 min after boot).
+  It reads `/etc/mare.conf` (NAVIDROME) and `/etc/mare-navidrome` (`NAV_USER`, `NAV_TOKEN` = md5(password+salt),
+  `NAV_SALT`; owner mare, mode 600; the password is never stored), lists `getArtists`, asks musicbrainz.org directly
+  (1.1 s apart, Maré's User-Agent) with the same rules as `Geo.find/pick/area/placeOf`, and writes
+  `/var/lib/mare/geo/geo.json` atomically: `{v:1, a, p, areas, t (day an artist was last not found), total, pending,
+  state: ok|working|failed, note, at}`. Saved every 20 artists; a busy MusicBrainz stops the run without recording
+  anything; not-found artists are asked again after 30 days; artists gone from the library are dropped; a refused login
+  or silent Navidrome sets `state: failed` with a note and keeps earlier results. Env for tests: `MARE_ROOT`,
+  `MARE_MB`, `MARE_MB_GAP`. **Installer:** the host command asks for a Navidrome user (Enter skips) and password
+  (`read -s`), checks them with a ping from the container, and pushes the login file; `push_geo` installs the job,
+  the user `mare`, Python (`apt-get install python3` only when a login exists) and starts the first run;
+  `install_geo_local` (called by `--apply`) refreshes the job's files and never touches the login; the timer is only
+  enabled with a login. Caddy: `handle /geo.json { root * /var/lib/mare/geo … }` (outside the app folder; 404 when not
+  set up). **App:** `Geo.sync()` fetches `geo.json`; when present `Geo.server` = its `{at,total,pending,state,note}`,
+  the file's answers are merged over what the browser had (`D.srv` kept in `mare.geo` for offline), `build()` does
+  nothing, and `Atlas.watch()` re-reads every 30 s while the server is still working. Notes: "Looked up by your Maré
+  server for all your devices (last run …)" / "Your Maré server is finding out… N of M" / "couldn't do its lookups:
+  <note>"; no "Try them again" in server mode; Settings → Maré → "Globe lookups" (`geoStatus`). Without the file:
+  exactly the 1.8.x behaviour. Checked: the job against the mock (round13) and against the REAL MusicBrainz with 12
+  names from the owner's library (12 of 12 as the browser rules gave; 9 of 10 placed ones have a town); the host
+  path with test/fakepve driven through `script -qec "bash mare.sh" /dev/null < answers` (it gives the installer the
+  terminal its questions read from), the job run as user mare, and `/geo.json` through the real Caddy 2.6.2.
+  `geo.json` is readable by anyone who can open Maré's address (artist ids with country codes and town names, no
+  artist names); the owner was told. Not testable here: the real container (Python install, systemd timer).
 
 ## Roadmap (agreed with the owner; each needs a plan + go-ahead first)
 

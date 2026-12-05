@@ -21,7 +21,7 @@ set -Eeuo pipefail
 export LANG=C.UTF-8 LC_ALL=C.UTF-8
 unset LANGUAGE
 
-MARE_VERSION="1.8.5"
+MARE_VERSION="1.9.0"
 TAG="mare"
 # Where the app comes from: the repository as a tarball (override for testing).
 # To go back to an earlier release, set MARE_REF to that release's commit (listed with every release):
@@ -139,6 +139,14 @@ caddyfile() {   # caddyfile NAVIDROME_URL
 		}
 	}
 
+	# Where the library's artists are from, looked up by this container itself (mare-geo) for every device.
+	# It lives outside the app folder, so an update can't remove it; a 404 until the lookups are set up.
+	handle /geo.json {
+		root * /var/lib/mare/geo
+		header Cache-Control "no-cache"
+		file_server
+	}
+
 	# The app.
 	handle {
 		root * /var/www/mare
@@ -205,6 +213,316 @@ updater_timer() {
 }
 
 # Write the updater into the container's file system (ROOT is only non-empty in tests) and switch its timer on or off.
+# ---- Globe lookups on the server (1.9.0): /usr/local/bin/mare-geo (build/mare-geo.py, put in here by build.sh),
+# run every hour as the user "mare". It asks MusicBrainz where the library's artists are from, once for all devices.
+geo_script() {
+  cat <<'MARE_GEO_PY'
+#!/usr/bin/env python3
+# Maré: where your artists are from, looked up once on the server for every device (1.9.0).
+# Installed by mare.sh as /usr/local/bin/mare-geo and run by mare-geo.timer. It reads the artist list from Navidrome,
+# asks MusicBrainz about each artist it doesn't know yet (about one a second) and writes the answers to
+# /var/lib/mare/geo/geo.json, which the app reads instead of asking MusicBrainz from every browser.
+# The rules are the same as Geo.find / pick / area / placeOf in app/atlas.js; keep the two in step.
+# Standard library only.
+import json, os, re, shlex, ssl, sys, time, unicodedata
+import urllib.error, urllib.parse, urllib.request
+
+ROOT = os.environ.get('MARE_ROOT', '')
+CONF = ROOT + '/etc/mare.conf'
+LOGIN = ROOT + '/etc/mare-navidrome'
+OUT = ROOT + '/var/lib/mare/geo/geo.json'
+MB = os.environ.get('MARE_MB', 'https://musicbrainz.org/ws/2').rstrip('/')
+GAP = float(os.environ.get('MARE_MB_GAP', '1.1'))          # seconds between questions (their limit is one a second)
+AGAIN_DAYS = 30                                            # artists that weren't found are asked about again after this
+
+
+class Busy(Exception):
+    """MusicBrainz said "slow down" or couldn't be reached: stop, keep what we have, carry on at the next run."""
+
+
+def settings(path):
+    """KEY=value lines as mare.sh writes them (shell-quoted)."""
+    out = {}
+    try:
+        for line in open(path, encoding='utf-8'):
+            line = line.strip()
+            if '=' in line and not line.startswith('#'):
+                k, v = line.split('=', 1)
+                parts = shlex.split(v)
+                out[k] = parts[0] if parts else ''
+    except OSError:
+        pass
+    return out
+
+
+def norm(s):
+    """The app's norm() (app/discover.js): how two spellings of a name are compared."""
+    s = unicodedata.normalize('NFKD', str(s or ''))
+    s = re.sub('[̀-ͯ]', '', s).lower()
+    s = re.sub(r'\s*[(\[].*?(remaster|live|version|edit|mix|mono|stereo|deluxe|feat|ft\.|with|bonus|demo|acoustic|instrumental).*?[)\]]', '', s)
+    s = re.sub(r'\s+-\s+.*(remaster|version|live|edit|mix|mono|stereo).*$', '', s)
+    s = re.sub(r'\s+(feat\.?|ft\.?|featuring)\s+.*$', '', s)
+    s = s.replace('&', ' and ')
+    s = ''.join(c if unicodedata.category(c)[0] in 'LN' else ' ' for c in s)
+    s = re.sub(r' +', ' ', s)
+    s = re.sub(r'^the ', '', s)
+    return s.strip()
+
+
+last = [0.0]
+VERSION = ['1.9']                                          # major.minor of the installed Maré, for the User-Agent
+
+
+def mb(path, params=None):
+    """One question to MusicBrainz, politely spaced; three tries when it is busy."""
+    url = '%s/%s?%s' % (MB, path, urllib.parse.urlencode(dict(params or {}, fmt='json')))
+    for attempt in range(3):
+        wait = last[0] + GAP - time.time()
+        if wait > 0:
+            time.sleep(wait)
+        last[0] = time.time()
+        req = urllib.request.Request(url, headers={'Accept': 'application/json',
+                                                   'User-Agent': 'Mare/%s ( https://github.com/danielsacosta4/Mar- )' % VERSION[0]})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as res:
+                return json.load(res)
+        except urllib.error.HTTPError as e:
+            if e.code in (503, 429):
+                time.sleep(min(2.5 * (attempt + 1), GAP * 3 + 0.01))
+                continue
+            raise
+        except (urllib.error.URLError, OSError, ValueError):
+            raise Busy()
+    raise Busy()
+
+
+def pick(found, name):
+    """Of the search results, the one that IS this artist: same name or alias. The top hit always scores 100."""
+    n = norm(name)
+    for x in found or []:
+        if x.get('score', 100) >= 85 and (norm(x.get('name')) == n or any(norm(al.get('name')) == n for al in x.get('aliases') or [])):
+            return x
+    return None
+
+
+def code_of(area):
+    area = area or {}
+    c1 = (area.get('iso-3166-1-codes') or [None])[0]
+    if c1:
+        return c1
+    c2 = (area.get('iso-3166-2-codes') or [None])[0]
+    return c2[:2] if c2 else ''
+
+
+def country_of_area(area, areas):
+    """Many people are filed under a town: walk up through "part of" until something carries a country code."""
+    trail, code, aid = [], '', (area or {}).get('id')
+    hop = 0
+    while aid and hop < 5 and not code:
+        hop += 1
+        if aid in areas:
+            code = '' if areas[aid] == '-' else areas[aid]
+            break
+        trail.append(aid)
+        r = mb('area/' + aid, {'inc': 'area-rels'})
+        if not isinstance(r, dict) or r.get('error'):
+            raise Busy()
+        code = code_of(r)
+        if code:
+            break
+        up = next((x.get('area') for x in r.get('relations') or []
+                   if x.get('type') == 'part of' and x.get('direction') == 'backward' and x.get('area')), None)
+        if not up:
+            break
+        code = code_of(up)
+        aid = up.get('id')
+    for t in trail:
+        areas[t] = code or '-'
+    return code
+
+
+def place_of(a):
+    """Where the artist formed or was born, finer than the country: ['c', name, id] (a town) or ['r', …] (a region); 0 if none."""
+    home = (a.get('area') or {}).get('id')
+    for which in ('begin', 'area'):
+        ar = (a.get('begin-area') or a.get('begin_area')) if which == 'begin' else a.get('area')
+        if not ar or not ar.get('id') or ar.get('type') == 'Country' or ar.get('iso-3166-1-codes'):
+            continue
+        if (not ar.get('type')) if which == 'area' else (ar.get('id') == home):
+            continue
+        return ['r' if ar.get('type') == 'Subdivision' else 'c', ar.get('name') or '', ar['id']]
+    return 0
+
+
+def find(artist):
+    """The artist as MusicBrainz knows them, or None."""
+    name = artist.get('name') or ''
+    if re.match(r'^(various artists|\[?unknown artist\]?)$', name, re.I):
+        return None
+    if artist.get('musicBrainzId'):
+        try:
+            return mb('artist/' + artist['musicBrainzId'])
+        except urllib.error.HTTPError as e:
+            if e.code in (404, 400):
+                return None
+            raise
+    clean = re.sub(r'["\\]', ' ', name).strip()
+    bare = re.sub(r'^the\s+', '', clean, flags=re.I)
+    for q in ([clean, bare] if bare != clean else [clean]):
+        r = mb('artist', {'query': 'artist:"%s" OR alias:"%s"' % (q, q), 'limit': 5})
+        if not isinstance(r, dict) or not isinstance(r.get('artists'), list):
+            raise Busy()            # an answer without a result list is "slow down", not "not found"
+        a = pick(r['artists'], name) or pick(r['artists'], bare)
+        if a:
+            return a
+    return None
+
+
+def lookup(artist, data):
+    a = find(artist)
+    if not a:
+        return '-'
+    data['p'][artist['id']] = place_of(a)
+    return (a.get('country') or country_of_area(a.get('begin-area') or a.get('begin_area'), data['areas'])
+            or country_of_area(a.get('area'), data['areas']) or '-')
+
+
+def navidrome_artists(base, login):
+    """The album artists, as the Artists page lists them. Returns (list, None) or (None, why it failed)."""
+    q = urllib.parse.urlencode({'u': login.get('NAV_USER', ''), 't': login.get('NAV_TOKEN', ''), 's': login.get('NAV_SALT', ''),
+                                'v': '1.16.1', 'c': 'Mare', 'f': 'json'})
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE          # like Maré's own web server: a home server's certificate may be its own
+    try:
+        with urllib.request.urlopen('%s/rest/getArtists.view?%s' % (base.rstrip('/'), q), timeout=30, context=ctx) as res:
+            r = json.load(res).get('subsonic-response') or {}
+    except (urllib.error.URLError, OSError, ValueError):
+        return None, 'Navidrome did not answer.'
+    if r.get('status') != 'ok':
+        return None, 'Navidrome refused the login "%s": %s.' % (login.get('NAV_USER', ''), ((r.get('error') or {}).get('message') or 'no reason given').rstrip('.'))
+    out = []
+    for index in (r.get('artists') or {}).get('index') or []:
+        for a in index.get('artist') or []:
+            if a.get('id'):
+                out.append({'id': a['id'], 'name': a.get('name') or '', 'musicBrainzId': a.get('musicBrainzId') or ''})
+    return out, None
+
+
+def save(data):
+    data['at'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+    os.makedirs(os.path.dirname(OUT), exist_ok=True)
+    tmp = OUT + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(data, f, ensure_ascii=False, separators=(',', ':'))
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, OUT)                     # never a half-written file
+
+
+def main():
+    conf, login = settings(CONF), settings(LOGIN)
+    if not conf.get('NAVIDROME') or not login.get('NAV_USER') or not login.get('NAV_TOKEN'):
+        return 0                             # not set up: every browser keeps doing its own lookups
+    try:
+        data = json.load(open(OUT, encoding='utf-8'))
+        if data.get('v') != 1:
+            raise ValueError
+    except (OSError, ValueError):
+        data = {'v': 1}
+    for key in ('a', 'p', 'areas', 't'):
+        if not isinstance(data.get(key), dict):
+            data[key] = {}
+    VERSION[0] = '.'.join((conf.get('MARE_VERSION') or '1.9').split('.')[:2])
+
+    artists, why = navidrome_artists(conf['NAVIDROME'], login)
+    if artists is None:
+        data.update(state='failed', note=why)
+        save(data)
+        print('mare-geo: ' + why, file=sys.stderr)
+        return 0
+
+    ids = {a['id'] for a in artists}
+    for key in ('a', 'p', 't'):              # artists that left the library
+        for gone in [k for k in data[key] if k not in ids]:
+            del data[key][gone]
+    today = int(time.time() // 86400)
+
+    def todo(a):
+        have = data['a'].get(a['id'])
+        if not have:
+            return True
+        if have == '-':
+            return today - data['t'].get(a['id'], today) >= AGAIN_DAYS
+        return a['id'] not in data['p']
+    waiting = [a for a in artists if todo(a)]
+    data.update(total=len(artists), pending=len(waiting), state='working' if waiting else 'ok', note='')
+    save(data)
+
+    done = 0
+    for a in waiting:
+        try:
+            if data['a'].get(a['id']) not in (None, '', '-'):
+                found = find(a)                                         # placed in a country already: only the town is missing
+                data['p'][a['id']] = place_of(found) if found else 0
+            else:
+                c = lookup(a, data)
+                data['a'][a['id']] = c
+                if c == '-':
+                    data['t'][a['id']] = today
+                    data['p'].pop(a['id'], None)
+                else:
+                    data['t'].pop(a['id'], None)
+                    data['p'].setdefault(a['id'], 0)
+        except Busy:
+            data.update(state='working', note='MusicBrainz asked to slow down; carrying on at the next run.')
+            break
+        except urllib.error.HTTPError:
+            data['a'][a['id']] = '-'                                    # a question MusicBrainz can't parse: not found
+            data['t'][a['id']] = today
+        done += 1
+        data['pending'] = len(waiting) - done
+        if done % 20 == 0:
+            save(data)
+    else:
+        data.update(state='ok', note='')
+    data['pending'] = len(waiting) - done
+    save(data)
+    print('mare-geo: %d artists, %d looked up now, %d still waiting' % (len(artists), done, data['pending']))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
+MARE_GEO_PY
+}
+geo_service() {
+  printf '%s\n' '[Unit]' "Description=Maré: look up where the library's artists are from" 'After=network-online.target' '' \
+    '[Service]' 'Type=oneshot' 'User=mare' 'NoNewPrivileges=yes' 'ExecStart=/usr/bin/python3 /usr/local/bin/mare-geo'
+}
+geo_timer() {
+  printf '%s\n' '[Unit]' 'Description=Maré: hourly artist lookups' '' \
+    '[Timer]' 'OnBootSec=3min' 'OnUnitActiveSec=1h' 'RandomizedDelaySec=5min' '' '[Install]' 'WantedBy=timers.target'
+}
+# Inside the container (or a test root): the job's files, its user and its folder. The timer only runs when a login
+# has been saved (by the host command) and Python is there. An update never asks for the login or changes it.
+install_geo_local() {
+  local root=${MARE_ROOT:-}
+  mkdir -p "$root/usr/local/bin" "$root/etc/systemd/system" "$root/var/lib/mare/geo"
+  geo_script >"$root/usr/local/bin/mare-geo"; chmod 755 "$root/usr/local/bin/mare-geo"
+  geo_service >"$root/etc/systemd/system/mare-geo.service"
+  geo_timer >"$root/etc/systemd/system/mare-geo.timer"
+  if [[ -z $root ]]; then
+    id mare >/dev/null 2>&1 || useradd -r -s /usr/sbin/nologin -d /var/lib/mare mare >/dev/null 2>&1 || true
+    chown mare: /var/lib/mare/geo 2>/dev/null || true
+    chmod 755 /var/lib/mare /var/lib/mare/geo 2>/dev/null || true
+    chmod 644 /etc/mare.conf 2>/dev/null || true     # the job (user "mare") reads the Navidrome address from it
+    if [[ -f /etc/mare-navidrome ]]; then chown mare: /etc/mare-navidrome 2>/dev/null || true; chmod 600 /etc/mare-navidrome; fi
+  fi
+  systemctl daemon-reload >/dev/null 2>&1 || true
+  if [[ -s $root/etc/mare-navidrome ]] && { [[ -n $root ]] || command -v python3 >/dev/null 2>&1; }; then
+    systemctl enable -q --now mare-geo.timer >/dev/null 2>&1 || true
+  else systemctl disable -q --now mare-geo.timer >/dev/null 2>&1 || true; fi
+}
 install_updater_local() {   # install_updater_local AUTOUPDATE
   local root=${MARE_ROOT:-}
   mkdir -p "$root/usr/local/bin" "$root/etc/systemd/system" "$root/var/lib/mare"
@@ -260,6 +578,7 @@ apply_local() {
   write_conf "$nav" "$new" "$pin" "$auto" >"$conf"
   rm -rf "$www/mare.old" "$cf.old" "$root/var/lib/mare/failed"
   install_updater_local "$auto"
+  install_geo_local
   status "$new" updated "Updated from ${was:-an earlier version}"
   echo "mare-update: installed $new (was ${was:-?})"
 }
@@ -279,6 +598,63 @@ push_updater() {   # push_updater CTID
     else systemctl disable -q --now mare-update.timer >/dev/null 2>&1 || true; fi
     systemctl start --no-block mare-update.service >/dev/null 2>&1 || true"
   rm -rf "$tmp"
+}
+# The server can look up where the artists are from once, for every device. It needs a Navidrome login for that.
+# Only the user name and the one-way token Navidrome's own login uses are kept; the password itself is not.
+GEO_LOGIN_FILE=""; GEO_USER=""
+ask_geo_login() {   # ask_geo_login CTID NAVIDROME_URL
+  local id=$1 nav=$2 have user="" pass="" salt token
+  have=$(pct exec "$id" -- sh -c '. /etc/mare-navidrome 2>/dev/null; printf %s "${NAV_USER:-}"' 2>/dev/null || true)
+  if [[ -n $have ]]; then
+    GEO_USER=$have
+    yesno "The globe's lookups run on this server as Navidrome user \"$have\". Change that login?" N || return 0
+  else
+    echo "  ${D}Maré can find out where your artists are from once, on this server, for all your devices.${N}"
+    echo "  ${D}It needs a Navidrome login for that: your own, or a separate user. Just press Enter to skip.${N}"
+  fi
+  read -r -p "  Navidrome user for the lookups ${D}[skip]${N}: " user </dev/tty || true
+  [[ -n $user ]] || return 0
+  read -r -s -p "  Password for $user ${D}(not shown, and not kept)${N}: " pass </dev/tty || true
+  echo
+  salt=$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')
+  token=$(printf '%s%s' "$pass" "$salt" | md5sum | cut -d' ' -f1); pass=""
+  if pct exec "$id" -- curl -fsSk -m 10 -G "$nav/rest/ping.view" --data-urlencode "u=$user" --data-urlencode "t=$token" \
+       --data-urlencode "s=$salt" -d v=1.16.1 -d c=Mare -d f=json 2>/dev/null | grep -Eq '"status" *: *"ok"'; then
+    GEO_LOGIN_FILE=$(mktemp); chmod 600 "$GEO_LOGIN_FILE"
+    printf 'NAV_USER=%q\nNAV_TOKEN=%q\nNAV_SALT=%q\n' "$user" "$token" "$salt" >"$GEO_LOGIN_FILE"
+    GEO_USER=$user
+    ok "Navidrome accepts that login"
+  else
+    warn "Navidrome didn't accept that login, so nothing was saved. Run this command again to retry."
+  fi
+}
+push_geo() {   # push_geo CTID: the job's files, a login just given (if any), Python when a login exists
+  local id=$1 tmp
+  tmp=$(mktemp -d)
+  geo_script >"$tmp/mare-geo"; geo_service >"$tmp/mare-geo.service"; geo_timer >"$tmp/mare-geo.timer"
+  pct push "$id" "$tmp/mare-geo" /usr/local/bin/mare-geo
+  pct push "$id" "$tmp/mare-geo.service" /etc/systemd/system/mare-geo.service
+  pct push "$id" "$tmp/mare-geo.timer" /etc/systemd/system/mare-geo.timer
+  if [[ -n $GEO_LOGIN_FILE ]]; then pct push "$id" "$GEO_LOGIN_FILE" /etc/mare-navidrome; rm -f "$GEO_LOGIN_FILE"; GEO_LOGIN_FILE=""; fi
+  pct exec "$id" -- sh -c '
+    chmod 755 /usr/local/bin/mare-geo
+    id mare >/dev/null 2>&1 || useradd -r -s /usr/sbin/nologin -d /var/lib/mare mare >/dev/null 2>&1 || true
+    mkdir -p /var/lib/mare/geo; chown mare: /var/lib/mare/geo 2>/dev/null || true; chmod 755 /var/lib/mare /var/lib/mare/geo
+    chmod 644 /etc/mare.conf 2>/dev/null || true
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    if [ -s /etc/mare-navidrome ]; then
+      chown mare: /etc/mare-navidrome 2>/dev/null || true; chmod 600 /etc/mare-navidrome
+      command -v python3 >/dev/null 2>&1 || { export DEBIAN_FRONTEND=noninteractive; apt-get update -qq >/dev/null 2>&1; apt-get install -y -qq python3 >/dev/null 2>&1 || true; }
+      if command -v python3 >/dev/null 2>&1; then
+        systemctl enable -q --now mare-geo.timer >/dev/null 2>&1 || true
+        systemctl start --no-block mare-geo.service >/dev/null 2>&1 || true
+      fi
+    else systemctl disable -q --now mare-geo.timer >/dev/null 2>&1 || true; fi'
+  rm -rf "$tmp"
+}
+geo_line() {
+  if [[ -n $GEO_USER ]]; then echo "by this server, as Navidrome user \"$GEO_USER\"; the first pass takes a second per artist"
+  else echo "in each browser (no login given; run this command again to change that)"; fi
 }
 updates_line() {
   if [[ $MARE_AUTOUPDATE != 1 ]]; then echo "automatic updates are off; run this command again to update"
@@ -380,11 +756,14 @@ if [[ -n $EXISTING ]]; then
       ask NAV "Navidrome address (e.g. 192.168.1.40:4533)" "${NAV:-}"
       NAV=$(normalise_url "$NAV")
     fi
+    ask_geo_login "$EXISTING" "$NAV"
     step "Updating"
     push_app "$EXISTING" "$NAV"
     push_updater "$EXISTING"
+    push_geo "$EXISTING"
     ok "Maré v$APP_VERSION installed"
     ok "Updates: $(updates_line)"
+    ok "Globe lookups: $(geo_line)"
     navidrome_report "$EXISTING" "$NAV"
     IP=$(ct_ip "$EXISTING")
     printf '\n  %s\n  Open: http://%s\n\n' "${G}${B}Done.${N}" "${IP:-<container IP>}"
@@ -466,8 +845,9 @@ push_updater "$CTID"
 ok "App installed and Caddy configured"
 
 step "Checking"
-if check_navidrome "$CTID" "$NAV"; then ok "Navidrome answers at $NAV"
+if check_navidrome "$CTID" "$NAV"; then ok "Navidrome answers at $NAV"; ask_geo_login "$CTID" "$NAV"
 else warn "Navidrome didn't answer at $NAV — the app will load, but sign-in will fail until it does. Run the script again to change the address."; fi
+push_geo "$CTID"
 
 IP=""
 for _ in $(seq 1 10); do IP=$(ct_ip "$CTID"); [[ -n $IP ]] && break; sleep 2; done
@@ -486,6 +866,7 @@ cat <<EOF
   Open        http://${IP:-<container IP>}
   NPMplus     point your music subdomain at http://${IP:-<container IP>} port 80
   Updates     $(updates_line)
+  Globe       lookups $(geo_line)
   Container   $CTID ($HOSTNAME_CT)
 
 EOF

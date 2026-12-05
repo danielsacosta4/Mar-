@@ -15,6 +15,36 @@ const Geo = {
   save() {
     store.set("geo", this.data());
   },
+  // 1.9.0: the Maré server can do the lookups once for every device (mare-geo writes /geo.json every hour). When
+  // that file is there it is the source: this browser asks MusicBrainz nothing, and keeps a copy for instant display
+  // and for offline. `server` is null until asked, false when the server doesn't do it, else what the file says
+  // about itself: { at, total, pending, state, note }.
+  server: null,
+  async sync() {
+    if (API.base) {
+      this.server = false;
+      return false;
+    }
+    const D = this.data();
+    try {
+      const res = await fetch("geo.json?_=".concat(Date.now()), { cache: "no-store" });
+      if (res.status === 404) {
+        delete D.srv;
+        this.server = false;
+        this.save();
+        return false;
+      }
+      const j = res.ok ? await res.json() : null;
+      if (!j || j.v !== 1 || !j.a) throw new Error("not the globe file");
+      D.a = Object.assign({}, D.a, j.a);
+      D.p = Object.assign({}, D.p, j.p || {});
+      D.srv = { at: j.at || "", total: j.total || 0, pending: j.pending || 0, state: j.state || "ok", note: j.note || "" };
+      this.save();
+    } catch {
+    }
+    this.server = D.srv || false;
+    return !!this.server;
+  },
   // Album artists, the same list as the Artists page.
   async artists() {
     var _a;
@@ -103,7 +133,7 @@ const Geo = {
   // only ever waits for one of these). Stops quietly when MusicBrainz can't be reached; the next visit carries on.
   running: false,
   async build(tick) {
-    if (this.running) return;
+    if (this.running || this.server) return;
     this.running = true;
     try {
       const list = await this.artists(), D = this.data();
@@ -227,11 +257,30 @@ const Atlas = {
       return;
     }
     if (!box.isConnected) return;
+    await Geo.sync();
     this.sum = await Geo.summary().catch(() => null);
     if (!this.sum || !box.isConnected) return;
     this.globe($(".atlas-globe", box));
     this.refresh();
-    if (this.sum.pending || this.sum.places.pending) Geo.build(() => this.onProgress());
+    if (Geo.server) this.watch();
+    else if (this.sum.pending || this.sum.places.pending) Geo.build(() => this.onProgress());
+  },
+  // The server is still going through the artists: look again now and then while this page is open.
+  pollMs: 3e4,
+  watch() {
+    var _a;
+    clearTimeout(this.poll);
+    if (!Geo.server || !(Geo.server.pending > 0) || !((_a = this.box) == null ? void 0 : _a.isConnected)) return;
+    this.poll = setTimeout(async () => {
+      var _a2, _b;
+      if (!((_a2 = this.box) == null ? void 0 : _a2.isConnected)) return;
+      await Geo.sync();
+      this.sum = await Geo.summary().catch(() => this.sum);
+      if ((_b = this.box) == null ? void 0 : _b.isConnected) {
+        this.refresh();
+        this.watch();
+      }
+    }, this.pollMs);
   },
   // New answers arrived: refresh the numbers now and then (not on every single artist).
   async onProgress() {
@@ -257,8 +306,10 @@ const Atlas = {
       el.setAttribute("class", "gl-c gl-l".concat(level(n)).concat(this.sel === c.code ? " on" : ""));
       el.firstChild.textContent = "".concat(this.name(c.code) || c.name).concat(n ? " \xB7 ".concat(plural(n, "artist")) : "");
     });
-    const found = s.total - s.pending;
-    $(".atlas-note", box).textContent = s.pending ? "Finding out where your artists are from: ".concat(found.toLocaleString(), " of ").concat(s.total.toLocaleString(), " so far. MusicBrainz answers about one a second; this happens once and carries on whenever Mar\xE9 is open.") : "".concat(s.countries.length, " ").concat(s.countries.length === 1 ? "country" : "countries", " \xB7 ").concat(plural(s.total - s.unknown.length, "artist"), " placed").concat(s.unknown.length ? " \xB7 ".concat(s.unknown.length, " not found on MusicBrainz") : "", ". Drag the globe, or pick a country.");
+    const found = s.total - s.pending, srv = Geo.server;
+    const counts = "".concat(s.countries.length, " ").concat(s.countries.length === 1 ? "country" : "countries", " \xB7 ").concat(plural(s.total - s.unknown.length - s.pending, "artist"), " placed").concat(s.unknown.length ? " \xB7 ".concat(s.unknown.length, " not found on MusicBrainz") : "", ".");
+    const when = srv && srv.at ? new Date(srv.at).toLocaleString(void 0, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+    $(".atlas-note", box).textContent = srv ? srv.state === "failed" ? "Your Mar\xE9 server couldn't do its lookups: ".concat(srv.note || "no reason given.", " What it found before is shown. ").concat(counts) : s.pending ? "Your Mar\xE9 server is finding out where your artists are from: ".concat(found.toLocaleString(), " of ").concat(s.total.toLocaleString(), " so far, about one a second. It carries on by itself, for all your devices; you can leave this page.") : "".concat(counts, " Looked up by your Mar\xE9 server for all your devices").concat(when ? " (last run ".concat(when, ")") : "", ". Drag the globe, or pick a country.") : s.pending ? "Finding out where your artists are from: ".concat(found.toLocaleString(), " of ").concat(s.total.toLocaleString(), " so far. MusicBrainz answers about one a second; this happens once and carries on whenever Mar\xE9 is open.") : "".concat(counts, " Drag the globe, or pick a country.");
     const pl = s.places, line = $(".atlas-places", box);
     if (line) {
       line.hidden = !pl.asked;
@@ -274,7 +325,7 @@ const Atlas = {
     const cur = rows.find((c) => c.code === this.sel);
     const shown = this.all ? rows : rows.slice(0, 8);
     const chips = ((cur == null ? void 0 : cur.artists) || []).slice().sort((a, b) => (b.albumCount || 0) - (a.albumCount || 0) || a.name.localeCompare(b.name));
-    side.innerHTML = "".concat(cur ? '<div class="atlas-sel"><span class="label">'.concat(cur.code === "-" ? "Not placed" : "Selected", '</span>\n        <h3 class="cond">').concat(esc(this.name(cur.code)), '</h3><p class="atlas-n">').concat(plural(cur.artists.length, "artist"), "</p>\n        ").concat(cur.code === "-" ? '<p class="section-note">MusicBrainz has no country for these, or doesn\'t know them under this name. <button class="btn btn-link" data-act="atlas-retry">Try them again</button></p>' : "", '\n        <div class="chips">').concat(chips.slice(0, 40).map((a) => '<a class="chip" href="#/artist/'.concat(esc(a.id), '">').concat(esc(a.name), "</a>")).join("")).concat(chips.length > 40 ? '<span class="chip chip-more">and '.concat(chips.length - 40, " more</span>") : "", "</div></div>") : "", '\n      <div class="atlas-rank">').concat(shown.map((c, i) => '<button class="atlas-row'.concat(c.code === this.sel ? " on" : "", '" data-act="atlas-pick" data-c="').concat(esc(c.code), '">\n          <span class="atlas-no">').concat(c.code === "-" ? "" : i + 1, '</span><span class="atlas-name">').concat(esc(this.name(c.code)), '</span><span class="atlas-count">').concat(c.artists.length, "</span></button>")).join(""), "\n        ").concat(rows.length > 8 ? '<button class="btn btn-link" data-act="atlas-all">'.concat(this.all ? "Show fewer" : "Show all ".concat(rows.length), "</button>") : "", "</div>");
+    side.innerHTML = "".concat(cur ? '<div class="atlas-sel"><span class="label">'.concat(cur.code === "-" ? "Not placed" : "Selected", '</span>\n        <h3 class="cond">').concat(esc(this.name(cur.code)), '</h3><p class="atlas-n">').concat(plural(cur.artists.length, "artist"), "</p>\n        ").concat(cur.code === "-" ? '<p class="section-note">MusicBrainz has no country for these, or doesn\'t know them under this name. '.concat(Geo.server ? "Your server asks about them again once a month." : '<button class="btn btn-link" data-act="atlas-retry">Try them again</button>', "</p>") : "", '\n        <div class="chips">').concat(chips.slice(0, 40).map((a) => '<a class="chip" href="#/artist/'.concat(esc(a.id), '">').concat(esc(a.name), "</a>")).join("")).concat(chips.length > 40 ? '<span class="chip chip-more">and '.concat(chips.length - 40, " more</span>") : "", "</div></div>") : "", '\n      <div class="atlas-rank">').concat(shown.map((c, i) => '<button class="atlas-row'.concat(c.code === this.sel ? " on" : "", '" data-act="atlas-pick" data-c="').concat(esc(c.code), '">\n          <span class="atlas-no">').concat(c.code === "-" ? "" : i + 1, '</span><span class="atlas-name">').concat(esc(this.name(c.code)), '</span><span class="atlas-count">').concat(c.artists.length, "</span></button>")).join(""), "\n        ").concat(rows.length > 8 ? '<button class="btn btn-link" data-act="atlas-all">'.concat(this.all ? "Show fewer" : "Show all ".concat(rows.length), "</button>") : "", "</div>");
   },
   // ----- the globe: an SVG redrawn as it turns, and (1.8.5) zoomed into the picked country -----
   zoom: 1,
