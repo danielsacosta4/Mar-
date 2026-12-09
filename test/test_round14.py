@@ -7,6 +7,8 @@
 #  4  requests without a time limit: a copy download that never finishes; a ping that never answers
 #  5  a network drop during a live song that has no copy (DROP=15 s by default; DROP=5 is ridden out in WebKit)
 #  6  the phone playback quality changed while the song plays from its saved copy (Settings and the player-bar picker)
+#  7  "Shuffle your library" (endless) after the app is reopened, and a refill request that fails once
+#  8  the position after reopening with a queue longer than the 1000 songs Maré keeps (1100 songs, playing number 1051)
 # Mock hooks used: /__real, /__conv, /__trickle, /__livefail, /__hangapi, /__hold, /__swver, /__down, /__navi (see mock_server.py).
 import asyncio, sys, os, json, time
 from urllib.request import urlopen
@@ -311,11 +313,107 @@ async def case6(br, p):
     print('      and the audit counts that as a stop that nothing it does afterwards (seek, another quality change) can end.')
     await ctx.close(); reset()
 
+# ---------------------------------------------------------------------------------------------------------------------
+END="""window.__toEnd && clearInterval(__toEnd); window.__rate=4;
+  window.__toEnd=setInterval(()=>{ try { if (!Player.audio.paused && Player.dur()>8 && Player.pos()>0.5 && Player.pos()<Player.dur()-4) Player.seek(Player.dur()-3); } catch(e) {} }, 700);"""
+FAILONCE="""(n)=>{ window.__rsFail=n; window.__rsCalls=0; if (window.__rsWrapped) return; window.__rsWrapped=1; const o=API.call;
+  API.call=function(m,...a){ if (m==='getRandomSongs') { __rsCalls++; if (__rsFail>0) { __rsFail--; return Promise.reject(new Error('test: getRandomSongs refused')); } } return o.call(API,m,...a); }; }"""
+RSTATE="[Player.queue.length, Player.index, Player.audio.paused, Player.current()&&Player.current().id, Radio.state?Radio.state.label:null, +Player.pos().toFixed(1)]"
+
+async def start_shuffle(pg):
+    await pg.evaluate("actions['mix-library']()")
+    await pg.wait_for_function("Radio.state && Radio.state.kind==='library' && !Player.audio.paused && Player.pos()>0.2", timeout=20000)
+
+async def run_out(pg, n0, secs=60):
+    """Let the songs at the end of the queue end (each one is moved to 3 s before its end). Returns when the queue grew,
+    or when the player has stopped at the last song, or after secs."""
+    await pg.evaluate(END)
+    try:
+        await pg.wait_for_function("""(n0)=>Player.queue.length>n0 && Player.index>=n0-1 && !Player.audio.paused
+            || (Player.index===Player.queue.length-1 && Player.audio.paused && (store.get('playlog')||[])[0]?.why==='ended')""", arg=n0, timeout=secs*1000)
+    except Exception: pass
+    await pg.evaluate("clearInterval(__toEnd); window.__rate=1")
+    await pg.wait_for_timeout(1500)
+    return await pg.evaluate(RSTATE)
+
+async def case7(br, p):
+    print('\n7a. Control: "Shuffle your library" without reopening; jump to the third-last song and let the songs end')
+    ctx, pg = await setup(br, p)
+    await start_shuffle(pg)
+    n0=await pg.evaluate("Player.queue.length"); print(f"  library shuffle started: {await pg.evaluate(RSTATE)} (queue, index, paused, song, radio, pos)")
+    t0=await pg.evaluate("Date.now()")
+    await pg.evaluate("Player.jump(Player.queue.length-3)")
+    st=await run_out(pg, n0); show(await playlog(pg, t0))
+    print(f"  after: queue {n0} -> {st[0]}, at {st[1]}, paused={st[2]}, radio={st[4]!r}")
+    say(st[0]>n0 and not st[2], 'control: the endless shuffle adds songs before the queue runs out')
+    await ctx.close(); reset()
+
+    print('\n7b. The app is reopened during "Shuffle your library" (iOS closed it; the listener reopens Maré and taps play)')
+    ctx, pg = await setup(br, p)
+    await start_shuffle(pg)
+    await pg.wait_for_timeout(2000)
+    before=await pg.evaluate(RSTATE); n0=before[0]
+    await pg.reload(); await pg.wait_for_selector('.shelf .card')
+    await pg.wait_for_function("Player.current() && Player.audio.getAttribute('src')", timeout=15000)
+    after=await pg.evaluate(RSTATE)
+    print(f"  before reopening: queue {before[0]}, at {before[1]}, radio {before[4]!r} | after: queue {after[0]}, at {after[1]}, paused={after[2]}, radio {after[4]!r}")
+    print(f"  the player bar's queue title / 'Save Queue' name: {await pg.evaluate('Radio.label()')!r}")
+    await pg.evaluate("Player.toggle()")   # the listener taps play
+    await pg.wait_for_function("!Player.audio.paused && Player.pos()>0.2", timeout=15000)
+    t0=await pg.evaluate("Date.now()")
+    await pg.evaluate("Player.jump(Player.queue.length-3)")
+    st=await run_out(pg, n0); lines=await playlog(pg, t0); show(lines)
+    print(f"  after the last songs: queue {n0} -> {st[0]}, at {st[1]} of {st[0]}, paused={st[2]} at {st[5]} s, radio={st[4]!r}")
+    say(after[4] is not None, 'the endless shuffle is still on after the app is reopened (Radio.state lives only in memory: it comes back as an ordinary queue)')
+    say(st[0]>n0 and not st[2], 'after reopening, "Shuffle your library" keeps adding songs'+('' if st[0]>n0 and not st[2] else
+        f' (the queue stayed at {st[0]}: the last song ended, Maré paused and went back to 0:00 of it)'))
+    await ctx.close(); reset()
+
+    for label, back in (('when 4 songs are left (refill tries again at every song change)', 5), ('on the last song (its only chance)', 1)):
+        print(f"\n7c. A refill request (getRandomSongs) that fails once, {label}")
+        ctx, pg = await setup(br, p)
+        await start_shuffle(pg)
+        n0=await pg.evaluate("Player.queue.length")
+        await pg.evaluate(FAILONCE, 1)
+        t0=await pg.evaluate("Date.now()")
+        await pg.evaluate(f"Player.jump(Player.queue.length-{back})")
+        await pg.wait_for_timeout(2500)
+        mid=await pg.evaluate(f"[Player.queue.length, __rsCalls, __rsFail, Radio.state&&Radio.state.busy]")
+        print(f"  right after the jump: queue {mid[0]} (was {n0}), getRandomSongs asked {mid[1]}x, failure used: {mid[2]==0}, busy={mid[3]}")
+        st=await run_out(pg, n0); lines=await playlog(pg, t0); show(lines)
+        calls=await pg.evaluate("__rsCalls")
+        print(f"  after the last songs: queue {n0} -> {st[0]}, at {st[1]}, paused={st[2]}; getRandomSongs asked {calls}x in all")
+        say(st[0]>n0 and not st[2], f'a refill that failed once is tried again before the queue runs out ({label})'+('' if st[0]>n0 and not st[2] else
+            ' (no retry: the queue ran out and the music stopped)'))
+        await ctx.close(); reset()
+
+# ---------------------------------------------------------------------------------------------------------------------
+async def case8(br, p):
+    print('\n8. Reopening with a queue of 1100 songs while song 1051 plays (Maré keeps at most 1000)')
+    ctx, pg = await setup(br, p)
+    # 1100 distinct songs: copies of the library's songs under new ids (the mock streams any id; 8 s each).
+    await pg.evaluate("""(async()=>{ const r=await API.call('getRandomSongs',{size:500}); const lib=r.randomSongs.song;
+      const list=Array.from({length:1100},(_,i)=>({...lib[i%lib.length], id:'mx'+i, title:'Long Queue '+(i+1), duration:8, track:i+1}));
+      Player.playList(list, 1050, {shuffle:false}); return Player.queue.length; })()""")
+    await pg.wait_for_function("!Player.audio.paused && Player.pos()>0.2", timeout=15000)
+    await pg.evaluate("Player.toggle()")   # paused, so the song can't end before the reopen
+    before=await pg.evaluate("[Player.queue.length, Player.index, Player.current().id, Player.current().title, +Player.pos().toFixed(1)]")
+    saved=await pg.evaluate("(()=>{ Player.persist(); const s=store.get('player'); return [s.queue.length, s.index, s.queue[s.index]&&s.queue[s.index].id]; })()")
+    print(f"  before reopening: queue {before[0]}, index {before[1]}, playing {before[2]} {before[3]!r} at {before[4]} s")
+    print(f"  what is saved: {saved[0]} songs, index {saved[1]} (the saved song at that index: {saved[2]})")
+    await pg.reload(); await pg.wait_for_selector('.shelf .card')
+    await pg.wait_for_function("!!Player.current()", timeout=15000)
+    after=await pg.evaluate("[Player.queue.length, Player.index, Player.current().id, Player.current().title, +Player.pos().toFixed(1)]")
+    print(f"  after reopening: queue {after[0]}, index {after[1]}, current {after[2]} {after[3]!r}")
+    say(after[2]==before[2], f"the same song is there after reopening (was {before[3]!r}, now {after[3]!r})")
+    say(after[0]-after[1]-1 > 0, f"songs still to come after reopening: {after[0]-after[1]-1} (were {before[0]-before[1]-1})")
+    await ctx.close(); reset()
+
 async def main():
     reset(); get('__real?1')
     async with async_playwright() as p:
         br=await launch(p, args=['--autoplay-policy=no-user-gesture-required'])
-        for n,fn in (('1',case1),('2',case2),('3',case3),('4',case4),('5',case5),('6',case6)):
+        for n,fn in (('1',case1),('2',case2),('3',case3),('4',case4),('5',case5),('6',case6),('7',case7),('8',case8)):
             if n in ONLY:
                 try: await fn(br, p)
                 except Exception as e: import traceback; traceback.print_exc(); say(False, f'case {n} could not run: {e!r}'[:300]); reset()
