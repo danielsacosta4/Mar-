@@ -239,11 +239,71 @@ async def case5(br, p):
     say(silences(tl,t1)<12, f'music is moving again soon after the network is back (longest silence after it came back: {silences(tl,t1)} s)')
     await ctx.close(); reset()
 
+
+# ---------------------------------------------------------------------------------------------------------------------
+async def elstate(pg):
+    return await pg.evaluate("""(()=>{const a=Player.audio, b=a.buffered; return {id:Player.current().id, paused:a.paused, ended:a.ended,
+      rs:a.readyState, ns:a.networkState, err:a.error&&a.error.code, t:+a.currentTime.toFixed(2), local:!!a._local,
+      src:(a.getAttribute('src')||'').split('?')[0].replace(/^.*\\/rest\\//,'rest/'), loaded:b.length?+b.end(b.length-1).toFixed(1):0,
+      dur:+Player.dur().toFixed(1), has:Ahead.has(Player.current().id), saved:Ahead.list().length, phone:Ahead.phone(), diag:Player.diag()}})()""")
+
+async def moving(pg, secs=3):
+    p0=await pg.evaluate("Player.pos()"); await pg.wait_for_timeout(secs*1000); p1=await pg.evaluate("Player.pos()")
+    return p1>p0+0.5
+
+async def case6(br, p):
+    """The phone playback quality is changed in Settings while a song plays from its saved copy."""
+    print('\n6. Phone playback quality changed in Settings while the song plays from its saved copy')
+    variants=[(t, full, via) for via in ('settings','picker') for t in ('high','original','opus128') for full in (True, False)]
+    only=os.environ.get('CASE6')   # e.g. CASE6=high,full,settings
+    for to, full, via in variants:
+        if only and only!=f"{to},{'full' if full else 'part'},{via}": continue
+        start='high' if to=='opus128' else 'opus128'
+        label=f"{via}: {start} -> {to}, song {'fully' if full else 'partly'} loaded"
+        print(f'\n  6 [{label}]')
+        ctx, pg = await setup(br, p)
+        if start!='opus128': await pg.evaluate(f"Prefs.set('phoneQuality','{start}')")
+        print('   CAN_OPUS', await pg.evaluate("CAN_OPUS"), '| tag now', await pg.evaluate("Ahead.tag()"))
+        await play_album(pg, 'al2'); first=await pg.evaluate("Player.current().id"); second=await pg.evaluate("Player.queue[Player.index+1].id")
+        await wait_copies(pg, [second])
+        await pg.evaluate("Player.next(false,'test: next')")
+        await pg.wait_for_function("(id)=>Player.current().id===id && Player.audio._local && !Player.audio.paused && Player.pos()>0.3", arg=second)
+        if full: await pg.wait_for_function("(()=>{const b=Player.audio.buffered; return b.length && b.end(b.length-1)>=Player.audio.duration-0.5})()", timeout=15000)
+        await pg.wait_for_timeout(1500)
+        print('   before:', await elstate(pg))
+        if via=='settings':
+            await pg.evaluate("location.hash='#/settings'"); await pg.wait_for_selector('[data-pref=phoneQuality]')
+        t0=await pg.evaluate("Date.now()")
+        if via=='settings':
+            await pg.select_option('[data-pref=phoneQuality]', to)
+        else:
+            await pg.evaluate(f"""(async()=>{{ const it={{}}; const orig=Menu.open; Menu.open=(a,list)=>{{ Object.assign(it, list.find(x=>x.key==='pq-{to}')); }};
+                Quality.pick(document.body); Menu.open=orig; if (it.run) await it.run(); }})()""")
+        await pg.wait_for_timeout(500)
+        print('   just after:', await elstate(pg))
+        print('   cache now:', await cache_keys(pg), '| tag', await pg.evaluate("Ahead.tag()"))
+        await pg.wait_for_timeout(12000)
+        st=await elstate(pg); tl=await pg.evaluate("__tl")
+        print('   12 s later:', st)
+        show(await playlog(pg, t0))
+        sil=silences(tl, t0)
+        print(f'   longest silence since the change: {sil} s')
+        stopped=sil>=8 and st['id']==second
+        say(not stopped, f'[{label}] music keeps playing after the quality change'+(f" (silent {sil} s; el paused={st['paused']} rs={st['rs']} ns={st['ns']} err={st['err']} src={st['src']})" if stopped else ''))
+        if stopped:
+            for what, js in (('tap on the progress bar (seekFraction 0.5)', "Player.seekFraction(0.5)"), ('play/pause twice', "Player.toggle(); setTimeout(()=>Player.toggle(), 400)"), ('next', "Player.next(false,'test: next')")):
+                t1=await pg.evaluate("Date.now()")
+                await pg.evaluate(js); ok=await moving(pg, 4)
+                st=await elstate(pg)
+                print(f"   after {what}: moving={ok} {st}"); show(await playlog(pg, t1))
+                if ok: break
+        await ctx.close(); reset()
+
 async def main():
     reset(); get('__real?1')
     async with async_playwright() as p:
         br=await launch(p, args=['--autoplay-policy=no-user-gesture-required'])
-        for n,fn in (('1',case1),('2',case2),('3',case3),('4',case4),('5',case5)):
+        for n,fn in (('1',case1),('2',case2),('3',case3),('4',case4),('5',case5),('6',case6)):
             if n in ONLY:
                 try: await fn(br, p)
                 except Exception as e: import traceback; traceback.print_exc(); say(False, f'case {n} could not run: {e!r}'[:300]); reset()
