@@ -17,7 +17,7 @@ stale=$(grep -v "?v=$VER\"" <<<"$refs" || true)
 # index.html loads on such phones. Commit it: the installer only downloads the repository.
 rm -rf app/legacy; mkdir -p app/legacy
 ESB=(npx --yes esbuild@0.24.0)
-for f in app.js discover.js extras.js collection.js shopping.js timemachine.js moments.js atlas.js recent.js sleep.js; do
+for f in app.js discover.js extras.js collection.js shopping.js timemachine.js moments.js atlas.js recent.js sleep.js smart.js; do
   "${ESB[@]}" "app/$f" --target=safari12 --log-level=warning --legal-comments=inline --outfile="app/legacy/$f"
 done
 "${ESB[@]}" app/app.css --target=safari12 --log-level=warning --outfile=app/legacy/app.css

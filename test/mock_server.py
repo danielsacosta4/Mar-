@@ -31,6 +31,15 @@ for i,n in enumerate(names):
         recordLabels=[{"name":"Valentim de Carvalho"}] if i%3==2 else None,releaseDate={"year":1975+i*4,"month":3,"day":14} if i%3==2 else None,
         releaseTypes=[["Album","EP","Single"][i%3]],played="2026-10-09T21:00:00Z" if i%2 else None,
         userRating={2:5,4:4,7:3}.get(i)))
+# 1.9.2 smart playlists: when each album was added (Navidrome's album "created"; two in the last 30 days, one just
+# outside), two albums never played (al6 at 0, al8 with no playCount at all, as Navidrome leaves it out), and when each
+# played song was last played (some over six months ago, the rest in the last few weeks).
+_now=time.time(); _iso=lambda t: time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime(t))
+for i,a in enumerate(albums):
+    a['created']={11:_iso(_now-3*86400),10:_iso(_now-12*86400),9:_iso(_now-45*86400)}.get(i,a['songs'][0]['created'])
+    for t,x in enumerate(a['songs'],1):
+        if x['playCount']: x['played']="2025-01-15T20:00:00Z" if (i+t)%3==0 else _iso(_now-((i+t)%20+1)*86400)
+albums[6]['playCount']=0; albums[6].pop('played',None); albums[8]['playCount']=None
 # Credits on one album, as Navidrome reports them (OpenSubsonic "contributors").
 for s in albums[2]['songs']:
     s['contributors']=[{"role":"composer","artist":{"id":"c1","name":"Amália Rodrigues"}},{"role":"performer","subRole":"portuguese guitar","artist":{"id":"c2","name":"Rui Lourenço"}},{"role":"producer","artist":{"id":"c3","name":"Pedro Lima"}}]
@@ -87,7 +96,8 @@ class H(SimpleHTTPRequestHandler):
             t=q['type']; L=albums[:]
             if t=='random': random.shuffle(L)
             elif t=='alphabeticalByName': L.sort(key=lambda a:a['name'])
-            elif t=='frequent': L.sort(key=lambda a:-a['playCount'])
+            elif t=='frequent': L.sort(key=lambda a:-(a.get('playCount') or 0))
+            elif t=='newest': L.sort(key=lambda a:a['created'],reverse=True)
             elif t=='highest': L.sort(key=lambda a:-(a.get('userRating') or 0))
             elif t=='recent': L=L[3:9]
             elif t=='starred': L=[a for a in L if a.get('starred')]
