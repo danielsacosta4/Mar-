@@ -302,10 +302,11 @@ async def case6(br, p):
     ctx, pg = await setup(br, p)
     await play_album(pg)
     for n in (1, 2):
+        await pg.wait_for_timeout(4000); p0=await pg.evaluate("Player.pos()")
         await pg.evaluate("window.__same=1")
         await pg.goto(B+'#/settings'); await pg.wait_for_selector('[data-pref=phoneQuality]'); await pg.wait_for_timeout(1500)
         st=await elstate(pg)
-        print(f"   goto #/settings, time {n} (from {'an album page' if n==1 else '#/settings'}): same page {await pg.evaluate('window.__same===1')}, paused {st['paused']}, at {st['t']} s")
+        print(f"   goto #/settings, time {n} (from {'an album page' if n==1 else '#/settings'}): same page {await pg.evaluate('window.__same===1')}, paused {st['paused']}, song at {st['t']} s (was {p0:.1f} s)")
     print('   -> when the page is already at #/settings, goto loads the page again: Maré restarts paused (as after iOS closes the app),')
     print('      and the audit counts that as a stop that nothing it does afterwards (seek, another quality change) can end.')
     await ctx.close(); reset()
