@@ -333,7 +333,10 @@ async def run_out(pg, n0, secs=60):
             || (Player.index===Player.queue.length-1 && Player.audio.paused && (store.get('playlog')||[])[0]?.why==='ended')""", arg=n0, timeout=secs*1000)
     except Exception: pass
     await pg.evaluate("clearInterval(__toEnd); window.__rate=1")
-    await pg.wait_for_timeout(1500)
+    t1=await pg.evaluate("Date.now()")
+    await pg.wait_for_timeout(5000)
+    tl=await pg.evaluate("__tl")
+    print('    after it ended / grew (s: song@pos, P = paused):', ' '.join([f"{(x[0]-t1)/1000:.0f}s:{x[1]}@{x[2]:.0f}{'P' if x[3] else ''}" for x in tl if x[0]>=t1-3000][::4]))
     return await pg.evaluate(RSTATE)
 
 async def case7(br, p):
