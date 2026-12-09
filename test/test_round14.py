@@ -5,7 +5,7 @@
 #  2  a song playing from its saved copy whose time stops without an error -> rescued?
 #  3  a new service worker (a new release) deletes the saved copies while the app still lists them
 #  4  requests without a time limit: a copy download that never finishes; a ping that never answers
-#  5  a short network drop during a live song that has no copy
+#  5  a network drop during a live song that has no copy (DROP=15 s by default; DROP=5 is ridden out in WebKit)
 # Mock hooks used: /__real, /__conv, /__trickle, /__livefail, /__hangapi, /__hold, /__swver, /__down (see mock_server.py).
 import asyncio, sys, os, json, time
 from urllib.request import urlopen
@@ -207,7 +207,7 @@ async def drop(pg, secs=int(os.environ.get('DROP','15')), watch=30):
     """Network gone for a few seconds at ~8 s into a live, half-loaded song; then watch."""
     await pg.wait_for_function("Player.pos()>8", timeout=20000)
     t0=await pg.evaluate("Date.now()"); s0=await pg.evaluate("[Player.current().id, Player.pos()]")
-    get('__down?1'); await pg.wait_for_timeout(secs*1000); get('__down?0')
+    get('__down?1'); await pg.wait_for_timeout(secs*1000); get('__down?0'); get('__trickle?400000')   # back, and quick (a reload must not wait for the trickle)
     t1=await pg.evaluate("Date.now()")
     await pg.wait_for_timeout(watch*1000)
     tl=await pg.evaluate("__tl"); lines=await playlog(pg, t0)
@@ -225,7 +225,7 @@ async def case5(br, p):
     show(lines)
     r=reached(tl,'so2_1')
     print(f"  dropped at {s0[1]:.0f} s of {s0[0]}; 30 s after the network came back: playing {st[0]} paused={st[1]} at {st[2]:.0f} s, offline={st[3]}; so2_1 got to {r:.0f} of 47 s")
-    say(st[0]=='so2_1' or r>=44, f'a short drop does not skip the rest of the playing song (it jumped to the next saved song at {r:.0f} s of 47 s)')
+    say(st[0]=='so2_1' or r>=44, 'a drop does not skip the rest of the playing song'+('' if st[0]=='so2_1' or r>=44 else f' (it jumped to the next saved song at {r:.0f} s of 47 s)'))
     await ctx.close(); reset()
 
     print('\n5b. The same drop with nothing saved')
@@ -235,7 +235,7 @@ async def case5(br, p):
     t0,t1,s0,st,tl,lines=await drop(pg)
     show(lines)
     print(f"  dropped at {s0[1]:.0f} s; 30 s after the network came back: {st[0]} paused={st[1]} at {st[2]:.0f} s, offline={st[3]}; longest silence {silences(tl,t0)} s")
-    say(not st[1], 'music starts again by itself once the network is back (it stays paused until the listener presses play)')
+    say(not st[1], 'music starts again by itself once the network is back'+(' (it stays paused until the listener presses play)' if st[1] else ''))
     say(silences(tl,t1)<12, f'music is moving again soon after the network is back (longest silence after it came back: {silences(tl,t1)} s)')
     await ctx.close(); reset()
 
