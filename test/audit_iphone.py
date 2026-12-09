@@ -14,7 +14,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
 SP = sys.argv[1] if len(sys.argv) > 1 else 'test-output'; OUT = os.path.join(SP, 'audit-iphone'); os.makedirs(OUT, exist_ok=True)
 MINUTES = float(os.environ.get('AUDIT_MIN', '100')); ND = os.environ.get('MARE_NAVIDROME', 'http://127.0.0.1:4533')
 WANT = os.environ.get('AUDIT_PHONES', 'A,B,C,D,E,F,G,H,I').split(',')
-T0 = time.time()
+T0 = time.time(); SHIFT = int(os.environ.get('AUDIT_PORT_SHIFT', '0'))   # to run a second audit beside one already running
 def stamp(): return f'{(time.time() - T0) / 60:5.1f} min'
 
 # ---------- stand-in network ----------
@@ -109,7 +109,7 @@ WATCH = """() => {
 # ---------- one phone ----------
 class Phone:
     def __init__(s, key, what, k, nd_port=4533):
-        s.key, s.what = key, what; s.front = Net(4800 + k, 4700 + k); s.back = Net(4600 + k, nd_port)
+        s.key, s.what = key, what; k += SHIFT; s.front = Net(4800 + k, 4700 + k); s.back = Net(4600 + k, nd_port)
         s.port = 4700 + k; s.url = f'http://127.0.0.1:{4800 + k}/'
         s.events = []; s.checks = []; s.notes = []; s.songs = 0
     def check(s, name, ok, detail=''):
@@ -342,7 +342,10 @@ async def main():
             try:
                 await ph.open(ctx, opt.get('legacy')); await ph.start(prefs)
             except Exception as e:
-                ph.check('set up', False, e); return
+                ph.check('set up', False, e)
+                try: await ph.pg.screenshot(path=os.path.join(OUT, f'setup-{ph.key}.png')); print(f'[{ph.key}] url', ph.pg.url, ph.notes[-3:], flush=True)
+                except Exception: pass
+                return
             print(f'[{ph.key}] {stamp()} playing: {name} | {await ph.ev("Player.diag()")}', flush=True)
             async def collector():
                 while time.time() < end + 5:
