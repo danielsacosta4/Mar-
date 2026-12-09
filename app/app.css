@@ -1326,3 +1326,25 @@ input[type="range"]:hover::-moz-range-thumb { opacity: 1; }
   .sleeve-front h1.h-xlong, .detail h1.h-xlong, .profile h1.h-xlong { font-size: 34px; }
   .vbar-l { font-size: 11px; }   /* Your Year: month names you can read */
 }
+
+/* 1.9.2 recently played */
+/* Today / Yesterday / This Week: condensed capitals over a thin rule, the play count beside them. */
+.rp-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 34px 0 2px; padding-bottom: 6px; border-bottom: 2px solid var(--rule); }
+.rp-list > .rp-head:first-child { margin-top: 6px; }
+.rp-head .cond { font-size: 40px; }
+.rp-head .label { color: var(--ink-2); }
+/* When you played it (and "played 3 times"), before the artist. */
+.rp-list .t-when { color: var(--ink); font-variant-numeric: tabular-nums; }
+.rp-list .t-times { color: var(--ink); }
+#rp-note a { text-decoration: underline; }
+/* Skeleton while ListenBrainz and the library answer. */
+.rp-skel { margin-top: 10px; }
+.rp-skel-row { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 12px; align-items: center; min-height: 50px; padding: 4px; border-bottom: 1px solid var(--line); }
+.rp-skel-row > .skel { width: 44px; height: 44px; }
+.rp-skel-row i { display: block; height: 12px; width: 46%; margin: 4px 0; }
+.rp-skel-row i + i { width: 28%; height: 9px; }
+@media (max-width: 700px) {
+  .rp-head { margin-top: 28px; }
+  .rp-head .cond { font-size: 32px; }
+  .rp-headline .detail-actions { width: 100%; }
+}

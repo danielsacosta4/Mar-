@@ -206,7 +206,9 @@ H.lb=lb
 import datetime as _dt
 SCAN={'until':0,'n':0}
 LISTENS=[]
-_r=random.Random(7); _d=_dt.datetime(2024,1,1,12); _end=_dt.datetime.now()-_dt.timedelta(days=1)
+# The last 7 days (today and the six before) hold a fixed set instead (RECENT below, for Recently Played / test_round16).
+_now=_dt.datetime.now(); _mid=_now.replace(hour=0,minute=0,second=0,microsecond=0)
+_r=random.Random(7); _d=_dt.datetime(2024,1,1,12); _end=_mid-_dt.timedelta(days=6)
 while _d<_end:
     for k in range(_r.randint(0,5)):
         x=_r.choice(songs[:40]+songs[:16])
@@ -221,6 +223,16 @@ while _d<_end:      # evenings: a different crowd from the noon listens
         x=songs[16+(_d.toordinal()*3+k*7)%24]
         LISTENS.append({"listened_at":int((_d+_dt.timedelta(minutes=9*k)).timestamp()),"track_metadata":{"artist_name":x['artist'],"track_name":x['title'],"release_name":x['album']}})
     _d+=_dt.timedelta(days=1)
+# Recently Played (#/recent): newest first. None = a song that isn't in the library. Today's plays are spread between
+# midnight and now; the other days at fixed times. Song ids are so<album>_<track>.
+SID0={x['id']:x for x in songs}
+RECENT=[(0,.9,'so1_3'),(0,.8,'so1_3'),(0,.7,'so1_3'),(0,.6,None),(0,.5,'so2_1'),(0,.4,'so4_2'),
+        (1,(21,40),'so3_4'),(1,(21,30),'so5_1'),(1,(21,20),None),(1,(21,10),'so6_2'),
+        (3,(20,15),'so7_1'),(3,(20,5),'so8_5'),(5,(9,30),'so9_2'),(5,(9,20),'so0_1')]
+for _back,_t,_id in RECENT:
+    _at=_mid+(_now-_mid)*_t if _back==0 else _mid-_dt.timedelta(days=_back)+_dt.timedelta(hours=_t[0],minutes=_t[1])
+    x=SID0.get(_id) or {'artist':'Nobody Here','title':'Phantom Signal %d'%_back,'album':'Not In The Library'}
+    LISTENS.append({"listened_at":int(_at.timestamp()),"track_metadata":{"artist_name":x['artist'],"track_name":x['title'],"release_name":x['album']}})
 LISTENS.sort(key=lambda l:-l['listened_at'])
 _lb=lb
 def lb2(s,u):
