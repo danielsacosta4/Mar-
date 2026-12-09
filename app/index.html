@@ -149,7 +149,7 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script>
-    (MARE_DIR ? ['legacy-polyfills.js'] : []).concat(['app', 'discover', 'extras', 'collection', 'shopping', 'timemachine', 'moments', 'atlas', 'recent'].map(function (n) { return MARE_DIR + n + '.js'; }))
+    (MARE_DIR ? ['legacy-polyfills.js'] : []).concat(['app', 'discover', 'extras', 'collection', 'shopping', 'timemachine', 'moments', 'atlas', 'recent', 'sleep'].map(function (n) { return MARE_DIR + n + '.js'; }))
       .forEach(function (f) { document.write('<script src="' + f + '?v=' + MARE_V + '"><\/script>'); });
   </script>
 </body>

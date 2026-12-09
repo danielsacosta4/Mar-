@@ -1348,3 +1348,29 @@ input[type="range"]:hover::-moz-range-thumb { opacity: 1; }
   .rp-head .cond { font-size: 32px; }
   .rp-headline .detail-actions { width: 100%; }
 }
+/* 1.9.2 sleep timer */
+/* The moon with the time left: printed like the quality label, never red (red is for what's playing). */
+.sleep-badge {
+  display: inline-flex; align-items: center; gap: 5px; flex: none; height: 21px; padding: 0 6px; cursor: pointer;
+  font: 700 10.5px/1 var(--font); text-transform: uppercase; letter-spacing: .08em; font-variant-numeric: tabular-nums;
+  color: var(--ink-2); border: 1.5px solid currentColor; white-space: nowrap;
+}
+.sleep-badge svg { width: 13px; height: 13px; flex: none; }
+.sleep-badge b { font-weight: inherit; }
+.player .p-sleep:hover { color: var(--on-strip); }
+/* Now Playing: the times keep the edges; the quality label moves left, the moon sits beside the song's length. */
+.np .np-sleep { color: rgb(var(--on-tint)); margin-right: 10px; }
+.np-times.sleeping .np-quality { margin-right: auto; }
+/* The mini player (phones): only the moon, between the title and the "…"; the menu it opens says how long is left. */
+.mini-sleep { display: none; }
+.menu .sleep-head { display: flex; align-items: center; gap: 10px; padding: 8px 10px 6px; font: 700 11.5px/1.2 var(--font); text-transform: uppercase; letter-spacing: .08em; color: var(--ink-2); }
+.menu .sleep-head svg { width: 16px; height: 16px; flex: none; }
+@media (max-width: 700px) {
+  .mini-sleep { display: inline-grid; place-items: center; width: 28px; height: 44px; padding: 0; margin-left: auto; border: 0; color: var(--on-strip); position: relative; }
+  .mini-sleep b { display: none; }
+  .mini-sleep svg { width: 18px; height: 18px; }
+  .mini-sleep::after { content: ""; position: absolute; inset: 0 -8px; }
+}
+/* Touch screens: a thumb-sized (44 px) place to tap, the look unchanged. */
+.touch .np-sleep { position: relative; }
+.touch .np-sleep::after { content: ""; position: absolute; inset: -12px -4px; }
