@@ -261,6 +261,7 @@ async def case6(br, p):
         start='high' if to=='opus128' else 'opus128'
         label=f"{via}: {start} -> {to}, song {'fully' if full else 'partly'} loaded"
         print(f'\n  6 [{label}]')
+        if os.environ.get('NAVI','1')=='1': get('__navi?1')
         ctx, pg = await setup(br, p)
         if start!='opus128': await pg.evaluate(f"Prefs.set('phoneQuality','{start}')")
         print('   CAN_OPUS', await pg.evaluate("CAN_OPUS"), '| tag now', await pg.evaluate("Ahead.tag()"))
@@ -297,7 +298,7 @@ async def case6(br, p):
                 st=await elstate(pg)
                 print(f"   after {what}: moving={ok} {st}"); show(await playlog(pg, t1))
                 if ok: break
-        await ctx.close(); reset()
+        await ctx.close(); reset(); get('__navi?0')
 
 async def main():
     reset(); get('__real?1')
