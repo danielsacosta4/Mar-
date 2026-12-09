@@ -193,9 +193,13 @@ async def case4(br, p):
     lines=await playlog(pg, t1); show(lines)
     tl=await pg.evaluate("__tl")
     print(f"  playing again {took:.1f} s after the server answered; longest silence {silences(tl, t0)} s")
-    errorat=[l for l in mid if ': error' in l]
-    say(not errorat or any('resum' in l or 'offline' in l for l in mid),
-        'after a stream error Maré acts while the ping is still unanswered (here it waited for the ping the whole time)')
+    rows=await pg.evaluate("(since)=>(store.get('playlog')||[]).filter(x=>x.t>=since).reverse()", t0)
+    err=next((x['t'] for x in rows if x['why'].startswith('error')), None); after=next((x['t'] for x in rows if err and x['t']>err and not x['why'].startswith('error')), None)
+    waited=round(((after or t1)-err)/1000,1) if err else 0
+    print(f"  from the error to Maré's next step: {waited} s (the server stayed silent for {(t1-t0)/1000:.0f} s)")
+    if err: say(waited<6, f'after a stream error Maré acts without waiting for an unanswered ping (it waited {waited} s, until the server answered)')
+    skipped=[l for l in lines+mid if 'skipped after error' in l]
+    say(not skipped, 'the broken song is picked up where it stopped once the server answers'+(' (it was SKIPPED: the reload had reset the position to 0, so resume() refused)' if skipped else ''))
     await ctx.close(); reset()
 
 # ---------------------------------------------------------------------------------------------------------------------

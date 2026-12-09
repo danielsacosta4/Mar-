@@ -398,7 +398,7 @@ H.do_GET=do_GET2
 # /__conv?<mode>[&<id>,<id>] applies <mode> to those songs (all songs when no ids): cut = a complete, valid file of half
 # the song (the converter stopped early, HTTP says all is well), hang = headers then nothing until the mode is cleared,
 # slow<N> = answer after N seconds, fail = HTTP 500. /__conv? clears it.
-# /__trickle?1: originals (no format) arrive at twice the playing speed, so they are never fully loaded early on; such a
+# /__trickle?1: originals (no format) arrive at 1.25x the playing speed (/__trickle?<bytes per s> to choose), so they are never fully loaded early on; such a
 # stream is cut at the network level as soon as /__down?1 or /__livefail?1 is set. /__livefail?1 also refuses new
 # original streams (the API keeps answering). /__hangapi?1: every other /rest/ call (ping…) waits until it is cleared.
 # /__hold?<id>: a stream that sends its header and the first 3 s, then nothing until /__hold? (a stuck answer).
