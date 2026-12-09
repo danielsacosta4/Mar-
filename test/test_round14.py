@@ -81,21 +81,27 @@ async def case1(br, p):
     print('\n1. A saved copy cut short (converter stopped at 50%, reply complete as far as HTTP is concerned)')
     get('__conv?cut&so2_2')
     ctx, pg = await setup(br, p)
-    await play_album(pg); await wait_copies(pg, ['so2_2','so2_3'])
-    sizes=await pg.evaluate("(async()=>{const c=await caches.open('mare-ahead'); const o={}; for (const k of ['so2_2','so2_3']) o[k]=(await (await c.match('/ahead/'+k)).blob()).size; return o})()")
-    print(f"  stored copies: so2_2 {sizes['so2_2']} bytes (cut), so2_3 {sizes['so2_3']} bytes (whole) | listed as saved: {await pg.evaluate('Ahead.has(\"so2_2\")')}")
-    say(sizes['so2_2']>=sizes['so2_3']*0.9, 'a copy cut to half is not kept as a complete copy')
+    await play_album(pg); await wait_copies(pg, ['so2_3'])
+    await pg.wait_for_timeout(3000)
+    keys=await cache_keys(pg); listed=await pg.evaluate('Ahead.has("so2_2")')
+    print(f"  after saving ahead: so2_2 listed {listed}, in the cache {'/ahead/so2_2' in keys} | tries refused: {await pg.evaluate('Ahead.bad.so2_2||0')}")
+    say(not listed and '/ahead/so2_2' not in keys, 'a copy cut to half is not kept as a complete copy')
+    # The safety net: a short copy that got stored anyway (put there by hand, as an older release would have kept it).
+    await pg.evaluate("""(async()=>{ const r=await fetch(API.stream('so2_2',{format:'opus',maxBitRate:128})); const b=await r.blob();
+      const c=await caches.open('mare-ahead'); await c.put('/ahead/so2_2', new Response(b,{headers:{'Content-Type':'audio/wav','Content-Length':b.size}}));
+      const l=Ahead.list().filter(k=>k!=='/ahead/so2_2'); l.push('/ahead/so2_2'); Ahead.remember(l); delete Ahead.bad.so2_2; })()""")
+    get('__conv?')   # the live stream of the rest is whole
     t0=await pg.evaluate("Date.now()")
     await pg.evaluate("window.__rate=4; Player.next(false,'test: next')")
     await pg.wait_for_function("Player.current().id==='so2_2' && !Player.audio.paused && Player.pos()>0.5")
     src=await pg.evaluate("Player.audio.getAttribute('src')"); shown=await pg.evaluate("Player.dur()")
     print(f"  song 2 plays from {src}; Maré shows its length as {shown:.0f} s (tag 54 s)")
-    try: await pg.wait_for_function("Player.current().id!=='so2_2'", timeout=30000)
+    try: await pg.wait_for_function("Player.current().id!=='so2_2'", timeout=40000)
     except Exception: pass
     tl=await pg.evaluate("__tl"); lines=await playlog(pg, t0); show(lines)
     r=reached(tl, 'so2_2'); now=await pg.evaluate("Player.current().id")
     print(f"  so2_2 got to {r:.0f} s of 54 s, then the player moved on to {now}")
-    say(r>=50 or now=='so2_2', f'the cut copy made song 2 skip at {r:.0f} s of 54 s (the listener loses the second half; nothing streams the rest)')
+    say(r>=50 or now=='so2_2', f'song 2 with a cut saved copy got to {r:.0f} s of 54 s (below 50 = the listener loses the rest of the song)')
     await ctx.close(); reset()
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -116,7 +122,7 @@ async def case2(br, p):
         print(f"  {'saved copy (el._local)' if local else 'control: same stuck answer on a LIVE stream'}: after 20 s paused={st[0]} at {st[1]:.1f} s, src …{st[2]}, error={st[3]}, longest silence {silences(tl,t0)} s")
         show(lines)
         rescued=any('stalled' in l or 'resum' in l or 'error' in l for l in lines)
-        if local: say(rescued, 'a song stuck while playing from its saved copy is rescued (stallCheck skips el._local; no log line, silent until the listener acts)')
+        if local: say(rescued, 'a song stuck while playing from its saved copy is rescued (reload the copy, then live)')
         else: print(f"  control rescued: {rescued}")
         get('__hold?'); await pg.wait_for_timeout(500)
         if local:   # back to the copy for the control run
@@ -170,8 +176,8 @@ async def case4(br, p):
     await play_album(pg)
     await pg.wait_for_timeout(25000)
     st=await pg.evaluate("[Ahead.busy, Ahead.list()]")
-    print(f"  after 25 s: Ahead.busy={st[0]}, saved: {st[1]}")
-    say(not st[0] and any('so2_2' in k for k in st[1]), 'one stuck copy download does not block the copies of the next songs')
+    print(f"  after 25 s: Ahead.busy={st[0]} (busy again = the stuck song gets one more try), saved: {st[1]}")
+    say(any('so2_2' in k for k in st[1]) and any('so2_3' in k for k in st[1]), 'one stuck copy download does not block the copies of the next songs')
     await pg.evaluate("Player.next(false,'test: next')"); await pg.wait_for_timeout(1500)
     print('  song 2 plays from', await pg.evaluate("Player.audio.getAttribute('src').split('?')[0]"), '(live: nothing was saved)')
     get('__conv?'); await pg.wait_for_timeout(3000)
@@ -367,7 +373,7 @@ async def case7(br, p):
     await pg.evaluate("Player.jump(Player.queue.length-3)")
     st=await run_out(pg, n0); lines=await playlog(pg, t0); show(lines)
     print(f"  after the last songs: queue {n0} -> {st[0]}, at {st[1]} of {st[0]}, paused={st[2]} at {st[5]} s, radio={st[4]!r}")
-    say(after[4] is not None, 'the endless shuffle is still on after the app is reopened (Radio.state lives only in memory: it comes back as an ordinary queue)')
+    say(after[4] is not None, 'the endless shuffle is still on after the app is reopened')
     say(st[0]>n0 and not st[2], 'after reopening, "Shuffle your library" keeps adding songs'+('' if st[0]>n0 and not st[2] else
         f' (the queue stayed at {st[0]}: the last song ended, Maré paused and went back to 0:00 of it)'))
     await ctx.close(); reset()

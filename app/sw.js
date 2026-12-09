@@ -1,5 +1,5 @@
 /* Maré service worker: keeps the app usable offline and plays downloaded songs. */
-const VERSION = '1.9.0';
+const VERSION = '1.9.1';
 const SHELL = 'mare-shell-' + VERSION;
 const AUDIO = 'mare-audio';
 const ART = 'mare-art';
@@ -26,7 +26,8 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil((async () => {
     for (const k of await caches.keys()) if (k.startsWith('mare-shell-') && k !== SHELL) await caches.delete(k);
-    await caches.delete(AHEAD);   // temporary copies; the format changed in 1.5.18
+    // The songs saved ahead stay: deleting them on every release (as up to 1.9.0) left the app pointing at copies that
+    // were gone, now that a release arrives by itself within the hour. extras.js checks its list against the cache.
     await self.clients.claim();
   })());
 });

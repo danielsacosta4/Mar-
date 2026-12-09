@@ -34,7 +34,7 @@ interface and Spotify-style discovery built on **ListenBrainz**. It is a persona
 app/            The web app (static files, no framework, no build step needed to run)
   index.html    Shell: sidebar, main, player bar, Now Playing overlay, tab bar
   app.css       All styles, "Sleeve" design (light "paper" / dark "night edition" via prefers-color-scheme,
-                mobile at ≤760px, NP stacks at ≤1000px)
+                mobile at ≤700px (760px before 1.9.1), NP stacks at ≤1000px)
   fonts/        Archivo (condensed display + UI) and Newsreader (serif), latin subsets, OFL.
   app.js        Core: API client (token auth, MD5), song registry, Player (2-element engine), views, router, UI
   discover.js   Round 2: ListenBrainz client, library matching, Radio, Lyrics, Home discovery rows, Settings view
@@ -89,6 +89,19 @@ test/
   audit_phone.py  Not a pass/fail suite: walks every screen at phone size (AUDIT_SIZE=375x667, AUDIT_SCHEME=dark,
                   MARE_BROWSER=webkit) and prints what is off screen, cut off, selectable, tiny or smaller than a thumb
                   (touch areas made with ::after count), saving a screenshot of each page top and bottom. Needs the mock.
+  audit_iphone.py 1.9.1, not pass/fail either: many fake iPhones (WebKit, iPhone rules, faked lock / audioSession /
+                  media session) play long sessions at once against the REAL Navidrome, each through its own real Caddy
+                  (the installer's caddyfile()) and a relay that can slow, stall or cut the "signal". Phones A–I = owner's
+                  settings / original live / weak signal / no signal / calls & AirPods / iOS clears & closes / busy listener /
+                  iOS 12 / converter cuts songs (fakeffmpeg). AUDIT_MIN, AUDIT_PHONES, AUDIT_PORT_SHIFT, MARE_ND_DIR;
+                  writes <out>/audit-iphone/report.json. A full run is ~1 h 40 min and heavy (WebKit ~25% CPU per phone).
+  fakeffmpeg/     ffmpeg stand-in for that Navidrome: with probability AUDIT_CUT it cuts a conversion short (-t), like a
+                  converter that stops early; logs to AUDIT_CUT_LOG.
+  test_round14.py iPhone playback edge cases 1–8 (cut / stuck copies, new release, hung requests, network drop, quality
+                  change, endless shuffle after reopening, queue > 1000). CASES=…, DROP=seconds. Prints PROBLEM per failure.
+  test_round15.py "after a call" with audioSession as Safari really ships it (type only, no state/statechange), cases a–h + 0.
+                  a and d (music back by itself while still LOCKED) and f (never hidden) stay PROBLEM by design: see 1.9.1.
+                  The mock listens on MARE_MOCK_PORT (default 8765), so several suites can run at once.
   run.sh          Starts the mock and runs all suites
   fakepve/        Fake pct/pveam/pvesh/pvesm/systemctl to exercise mare.sh without Proxmox
 mare.sh         The built installer (~13 KB); this is what the owner's curl command downloads. Commit it with every release.
@@ -517,6 +530,46 @@ uses `LANG=C.UTF-8` to avoid locale noise.
   terminal its questions read from), the job run as user mare, and `/geo.json` through the real Caddy 2.6.2.
   `geo.json` is readable by anyone who can open Maré's address (artist ids with country codes and town names, no
   artist names); the owner was told. Not testable here: the real container (Python install, systemd timer).
+
+- **1.9.1** "keeps playing" (everything from the iPhone audit, report at claude.ai/artifact/UmqsdeuHDF52zYEh1QhdUv; the
+  owner chose "all in one"). The long fake-iPhone listen (audit_iphone.py, 9 phones, ~15 h) showed the 1.7.0 design holds;
+  the stops came from these, each reproduced in test_round14/15 first. **Saved copies:** sw.js no longer deletes
+  `mare-ahead` on activate (every self-update wiped them while the list still named them); `Ahead.check()` (at load and
+  every run) drops listed copies that aren't in the cache. A copy is only stored when it is whole (`Ahead.whole`:
+  Ogg Opus length from the last page's granule minus pre-skip, WAV from its header, MP3 by size ≥ 70% of kbps × length);
+  a short one counts in `Ahead.bad` (2 = that song streams live). A copy that still ends early (`onEnded`, /ahead/, > 3 s
+  before the tag) is forgotten and the song carries on LIVE from that point (it used to skip the second half).
+  `stallCheck` now also watches copies: reload the copy once, then live. `fetchCopy` gives up after 15 s without data
+  ('stuck' twice = live). **Time limits:** `API.call` takes `timeout` (AbortController), ping 4 s (login 30 s); boot
+  starts the app after 1.2 s whatever the ping does (no blank screen on a slow server; an expired session still goes to
+  login). **Lost signal:** `offlineFallback` without a copy of THIS song pauses and remembers (`Player.waitNet`);
+  `Offline.setOffline(false)` → `Player.netBack()` reloads at that point; pings every 5 s while waiting (`Offline.hurry`);
+  after 30 s still offline the next saved song plays. toggle / load / lock-screen buttons forget it. After an error,
+  once the server answers, `resume(why, true)` allows one extra try without progress. **Calls:** Safari has no
+  `audioSession.state`/`statechange`, so an element pause Maré didn't cause while hidden, or one followed within 1.5 s
+  by the page being hidden (the call screen), counts as an interruption; the music carries on when Maré is back on
+  screen (within 15 min). Not while still locked: there is no signal that the call ended, and retrying play() while
+  hidden could fight another app for the sound. A lock-screen pause (earbuds out when locked) has `sysAt = 0` and never
+  counts. Known side effect: a video in another app that pauses Maré also counts, so Maré carries on when you come back to
+  it. test_round15 a/d (locked) and f (never hidden) stay PROBLEM on purpose. **Endless shuffle / radio:** `Radio.save`
+  (localStorage `mare.radio`: kind, small seed, label) and `Radio.restore()` (Player.init); `maybeRefill` returns its
+  promise and retries a failed refill after 5 s then every 20 s (max 10); at the queue's end with a radio `next()` waits
+  (`waitRadio`) and `addToQueue` carries on. `persist()` keeps a 1000-song window from 100 before the playing song.
+  **Settings phone quality** goes through `Quality.setPhone` (the playing song moves to the live stream before the copies
+  go). **Act at once while hidden** (skip after error, pause + play); `Player.start(el)` logs every refused play()
+  ("play refused: NotAllowedError …"); no more ", sound undefined" in log lines.
+  **Screens:** dragging down in the lyrics no longer closes Now Playing; the back action steps over Now Playing's own
+  history entry (`history.go(-2)`) so one tap goes back; going back restores the page's scroll (`UI.scrolls`,
+  `restoreScroll`, retried for 3 s while lists load); long titles get `.h-long` / `.h-xlong` (`titleSize`, > 24 / > 48
+  characters: 46 / 34 px on phones); song rows put the title in `.t-name` so the stars are never cut; the phone layout
+  is now ≤ 700 px (was 760), so an iPad mini (744) gets the computer layout; album stars wrap on narrow headers; globe
+  chips wrap; the globe only turns while on screen (IntersectionObserver) and keeps its zoom when the Collection page
+  redraws in the same visit (`UI.navs`); bigger taps (offline notice, NP artist and quality label, A–Z as a grid of
+  40 px rows, login "Server address"); offline albums open at the top; one "load more" watcher at a time; Scan library
+  ends after two idle checks in a row (5 failed checks = error); sheets focus their field during the tap (iOS keyboard);
+  `hyphens: auto` on big titles; Your Year month labels 11 px; no `:is()` (iOS 12 long-press on cards).
+  Tests: test_round14 1–8 all ok in WebKit (case 1 now checks that a short copy is refused AND that a stored short copy
+  carries on live; 4a checks the next copies were saved); test_round15 b, c, e, g, h, 0 ok.
 
 ## Roadmap (agreed with the owner; each needs a plan + go-ahead first)
 

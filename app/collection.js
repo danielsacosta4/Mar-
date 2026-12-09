@@ -309,7 +309,7 @@ function contextMenuFor(target, x, y) {
     const s = Songs.get(el.dataset.song);
     if (!s) return false;
     songMenu(el, s);
-  } else if ((el = target.closest('a[href^="#/album/"]:is(.card, .chart-row, .art, .top-result)'))) {
+  } else if ((el = target.closest('a.card[href^="#/album/"], a.chart-row[href^="#/album/"], a.art[href^="#/album/"], a.top-result[href^="#/album/"]'))) {
     CardMenus.album(el, decodeURIComponent(el.getAttribute('href').split('/')[2]));
   } else if ((el = target.closest('a.card[href^="#/artist/"]'))) {
     CardMenus.artist(el, decodeURIComponent(el.getAttribute('href').split('/')[2]));
@@ -496,12 +496,20 @@ const Scan = {
       let st = await this.status();
       const before = st?.count ?? null;
       if (!st?.scanning) { set('Starting…'); st = (await API.call('startScan')).scanStatus || st; }
+      // Finished only when two checks in a row say so: one check that fails (or answers in the gap before the scan
+      // starts) used to end it early, while Navidrome was still scanning. A few failed checks in a row: give up.
       const t0 = Date.now();
-      while (st?.scanning && Date.now() - t0 < 20 * MIN) {
-        set(st.count ? `Scanning… ${Number(st.count).toLocaleString()} songs` : 'Scanning…');
+      let idle = 0, fails = 0, last = st;
+      while (Date.now() - t0 < 20 * MIN && idle < 2 && fails < 5) {
+        if (last?.scanning) set(last.count ? `Scanning… ${Number(last.count).toLocaleString()} songs` : 'Scanning…');
         await sleep(1500);
         st = await this.status();
+        if (!st) { fails++; continue; }
+        fails = 0; last = st;
+        idle = st.scanning ? 0 : idle + 1;
       }
+      if (fails >= 5) throw new Error('lost contact with Navidrome while it was scanning');
+      st = last;
       API.bust();
       Catalog.ensure().catch(() => {});
       const now = st?.count;

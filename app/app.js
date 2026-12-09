@@ -1,6 +1,6 @@
 /* Maré — a Navidrome (Subsonic / OpenSubsonic) web client. */
 'use strict';
-window.MARE_VERSION = '1.9.0';
+window.MARE_VERSION = '1.9.1';
 
 /* ================= Utilities ================= */
 
@@ -164,18 +164,24 @@ const API = {
   url(method, extra) { return `${this.base}/rest/${method}?${this.params(extra)}`; },
 
   cache: new Map(),
-  async call(method, extra = {}, { cache = 0 } = {}) {
+  // timeout (ms): give up when no answer arrives in time (a ping has 4 s: a server that doesn't answer counts as gone).
+  async call(method, extra = {}, { cache = 0, timeout = method === 'ping' ? 4000 : 0 } = {}) {
     const url = this.url(method, extra);
     const key = method + JSON.stringify(extra);
     if (cache) {
       const hit = this.cache.get(key);
       if (hit && Date.now() - hit.t < cache) return hit.v;
     }
-    let res;
-    try { res = await fetch(url, { headers: { Accept: 'application/json' } }); }
-    catch { throw new ApiError('Can\'t reach the server. Check your connection.', 0); }
-    if (!res.ok) throw new ApiError(`Server returned ${res.status}.`, res.status);
-    const json = await res.json();
+    let res, timer;
+    const ac = timeout && typeof AbortController === 'function' ? new AbortController() : null;
+    if (ac) timer = setTimeout(() => ac.abort(), timeout);
+    try { res = await fetch(url, { headers: { Accept: 'application/json' }, ...(ac ? { signal: ac.signal } : {}) }); }
+    catch { clearTimeout(timer); throw new ApiError('Can\'t reach the server. Check your connection.', 0); }
+    if (!res.ok) { clearTimeout(timer); throw new ApiError(`Server returned ${res.status}.`, res.status); }
+    let json;
+    try { json = await res.json(); }
+    catch (e) { if (e && e.name === 'AbortError') throw new ApiError('Can\'t reach the server. Check your connection.', 0); throw e; }
+    finally { clearTimeout(timer); }
     const body = json['subsonic-response'];
     if (!body || body.status !== 'ok') {
       const err = body?.error || {};
@@ -195,7 +201,7 @@ const API = {
     this.user = user.trim();
     this.salt = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('');
     this.token = md5(pass + this.salt);
-    await this.call('ping');
+    await this.call('ping', {}, { timeout: 30000 });
     this.save();
   },
 };
@@ -357,7 +363,7 @@ function trackRows(songs, { art = false, album = true, numbers = 'track', discs 
     return `<div class="track" data-act="play-row" data-list="${listId}" data-i="${i}" data-song="${esc(s.id)}">
       ${lead}
       <div class="t-main">
-        <div class="t-title">${esc(s.title)}<span class="t-rating">${s.userRating ? '★'.repeat(s.userRating) : ''}</span></div>
+        <div class="t-title"><span class="t-name">${esc(s.title)}</span><span class="t-rating">${s.userRating ? '★'.repeat(s.userRating) : ''}</span></div>
         <div class="t-sub">${s.artistId ? `<a href="#/artist/${esc(s.artistId)}" data-stop>${esc(s.artist)}</a>` : esc(s.artist || '')}${s.playCount ? `<span class="t-plays"> · ${plural(s.playCount, 'play')}</span>` : ''}</div>
       </div>
       ${art && album ? `<a class="t-album" href="#/album/${esc(s.albumId)}" data-stop>${esc(s.album || '')}</a>` : ''}
@@ -385,6 +391,10 @@ function trackRows(songs, { art = false, album = true, numbers = 'track', discs 
 }
 
 // An album as a record: one side per disc, or a single disc cut into Side A and Side B at the halfway point.
+// Long titles (Qobuz's "Deluxe Edition", "Remastered", "Live at…") get a smaller size, so on a phone the title takes
+// two or three lines and Play stays on the first screen.
+const titleSize = (t) => { const n = String(t || '').length; return n > 48 ? ' class="h-xlong"' : n > 24 ? ' class="h-long"' : ''; };
+
 function sideGroups(list, multiDisc) {
   const items = list.map((s, i) => ({ s, i }));
   if (multiDisc) {
@@ -485,11 +495,40 @@ const Player = {
     const has = (s) => !!window.Offline?.localUrl?.(s.id);
     const a = this.audio;
     if (has(song)) { const p = this.pos(); this.note('offline: playing the saved copy'); this.reload(song, p >= 1 ? p : 0); return; }
-    const i = this.queue.findIndex((s, k) => k > this.index && has(s));
-    if (i > 0) { this.note('offline: jumping to the next saved song'); this.index = i; this.load(true); return; }
+    // Not saved: wait where the song stopped (jumping to another song mid-song is a skip) and carry on by itself when the
+    // server answers again. Only if the connection stays away for 30 s does the next saved song play instead of silence.
+    const p = this.pos();
     this.ownPause = Date.now(); a.pause();
-    this.note('offline, nothing saved to play');
-    toast('You\'re offline and the next songs aren\'t saved on this device.');
+    this.waitNet = { id: song.id, p, at: Date.now() };
+    this.note('offline: paused, carrying on when the connection is back');
+    toast('The connection dropped. The song carries on when it\'s back.');
+    clearTimeout(this._netJump);
+    this._netJump = setTimeout(() => {
+      const w = this.waitNet;
+      if (!w || this.current()?.id !== w.id || !this.audio.paused || !(window.Offline?.offline || navigator.onLine === false)) return;
+      const i = this.queue.findIndex((s, k) => k > this.index && has(s));
+      if (i > 0) { this.note('still offline after 30 s: playing the next saved song'); this.index = i; this.load(true); }
+      else toast('You\'re offline and the next songs aren\'t saved on this device.');
+    }, 30000);
+    window.Offline?.hurry?.();
+  },
+  // The server answers again: carry on with the song the connection took away (never after a pause the listener made:
+  // toggle(), load() and the lock-screen buttons forget waitNet).
+  netBack() {
+    const w = this.waitNet;
+    this.waitNet = null; clearTimeout(this._netJump);
+    if (!w || this.current()?.id !== w.id || !this.audio.paused || Date.now() - w.at > 30 * MIN) return;
+    this.note('connection back, carrying on');
+    this.reload(this.current(), w.p);
+  },
+  // play() with a Playback log line when iOS (or the browser) refuses it, so a silent "nothing happened" leaves a trace.
+  start(el = this.audio) {
+    const p = el.play();
+    if (p && p.catch) p.catch((e) => {
+      if (!e || e.name === 'AbortError' || el !== this.audio) return;   // a new song replaced this one: not a refusal
+      this.note(`play refused: ${e.name}${e.message ? ` (${String(e.message).slice(0, 80)})` : ''} (${document.hidden ? 'locked' : 'open'})`);
+    });
+    return p;
   },
   // What the element is playing, for the Playback log (no token): quality, start point, how much has arrived.
   diag(el = this.audio) {
@@ -516,19 +555,19 @@ const Player = {
       const playing = !el.paused;
       this.setSrc(el, s);
       this.restore(el, s, t);
-      if (playing) el.play().catch(() => {});
+      if (playing) this.start(el);
       this.onTime(true);
     } else if (this.transcodes(s)) {
       const playing = !el.paused;
       this.setSrc(el, s, t);
-      if (playing) el.play().catch(() => {});
+      if (playing) this.start(el);
       this.onTime(true);
     } else if (el._offset) {
       // Was converted, now isn't: load the original and jump there.
       const playing = !el.paused;
       this.setSrc(el, s);
       el.addEventListener('loadedmetadata', () => { el.currentTime = t; }, { once: true });
-      if (playing) el.play().catch(() => {});
+      if (playing) this.start(el);
     } else el.currentTime = t;
   },
   // Change streaming quality; the song that's playing switches straight away, at the same point.
@@ -541,7 +580,7 @@ const Player = {
       this.stopFade();
       this.setSrc(a, s, t);
       if (!a._offset && t > 0.5) a.addEventListener('loadedmetadata', () => { a.currentTime = t; }, { once: true });
-      if (playing) a.play().catch(() => {});
+      if (playing) this.start(a);
     }
     this.sync();
   },
@@ -559,7 +598,12 @@ const Player = {
     // Unlocking while "playing" with the sound cut off: reconnect it.
     // Unlocked after a nudge on the lock screen (or with the sound reported off): now a full reload is allowed.
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden || !this.volLocked) return;
+      if (!this.volLocked) return;
+      if (document.hidden) {
+        // iOS paused the song and at once something covered Maré (the call screen, Siri): that pause was a call.
+        if (this.audio.paused && this.sysPaused && Date.now() - (this.sysAt || 0) < 1500) this.interrupt();
+        return;
+      }
       // Back on screen after a call that iOS didn't let us resume from the lock screen (or never told us had ended).
       if (this.resumeOnShow || (this.interrupted && navigator.audioSession?.state !== 'interrupted')) { this.afterInterruption(true); return; }
       if (this.audio.paused) return;
@@ -582,12 +626,15 @@ const Player = {
         // iPhone: after AirPods are taken out and put back, iOS resumes the player but its sound stays disconnected
         // (time runs, nothing is heard). Reloading at the same point reconnects it, like pause + play by hand.
         if (this.sysPaused && this.volLocked) { this.sysPaused = false; this.refresh('resumed after headphones'); }
+        if (this.interrupted && !this.audio.paused) { this.interrupted = 0; this.resumeOnShow = false; }   // iOS started it again itself
       }));
       el.addEventListener('pause', mine(() => {
         this.sync(); this.persist();
         if (this.volLocked && !el.ended && Date.now() - (this.ownPause || 0) > 800) {
-          this.sysPaused = true; this.sysAt = Date.now(); this.note('paused by headphones or system');
-          if (navigator.audioSession?.state === 'interrupted') this.interrupt();
+          this.sysPaused = true; this.sysAt = Date.now(); this.note(`paused by headphones or system (${document.hidden ? 'locked' : 'open'})`);
+          // Safari never says "interrupted" (it has no audioSession.state). With the screen locked, earbuds taken out
+          // arrive as a lock-screen pause (setupMediaSession), so a plain pause here is a call, Siri or an alarm.
+          if (navigator.audioSession?.state === 'interrupted' || document.hidden) this.interrupt();
         }
       }));
       el.addEventListener('playing', mine(() => this.onPlaying()));
@@ -615,12 +662,13 @@ const Player = {
           if (el !== this.audio || el._song !== song) return;
           const offline = window.Offline?.offline || navigator.onLine === false;
           if (offline) return this.offlineFallback(song);
-          if (this.resume(`error ${code}, resuming`)) return;
+          if (this.resume(`error ${code}, resuming`, true)) return;
           // Never run through the whole queue: after 3 failed songs in a row, stop and say so.
           this.failed = (Date.now() - (this.failedAt || 0) < 60000 ? this.failed || 0 : 0) + 1; this.failedAt = Date.now();
           if (this.failed >= 3) { this.ownPause = Date.now(); el.pause(); toast('Several songs in a row couldn\'t be played. Check the connection to Navidrome.'); this.note('stopped after 3 failed songs'); return; }
           toast('This track can\'t be played. Skipping.');
-          setTimeout(() => this.next(true, 'skipped after error'), 800);
+          // Locked, iOS freezes the page soon after the sound stops: act now rather than after a pause.
+          if (document.hidden) this.next(true, 'skipped after error'); else setTimeout(() => this.next(true, 'skipped after error'), 800);
         });
       });
     });
@@ -639,6 +687,7 @@ const Player = {
         if (!a._offset) a.addEventListener('loadedmetadata', () => { if (t && t < a.duration - 2) a.currentTime = t; }, { once: true });
       }
     }
+    window.Radio?.restore?.();   // an endless shuffle or radio stays endless after the app is reopened
     window.addEventListener('pagehide', () => this.persist());
     setInterval(() => { if (!this.audio.paused) this.persist(); }, 15000);
     setInterval(() => this.tick(), 100);
@@ -652,8 +701,11 @@ const Player = {
     const sig = `${this.index}:${this.shuffle}:${this.repeat}:${this.vol}:${this.queue.map((x) => x.id).join()}`;
     if (sig === this.savedSig) return;
     this.savedSig = sig;
+    // At most 1000 songs are kept: the ones around the playing song (from 100 before it), so a reopened app has the
+    // same song and what comes after it.
+    const from = Math.max(0, Math.min(this.index - 100, this.queue.length - 1000));
     store.set('player', {
-      queue: this.queue.slice(0, 1000), index: this.index, order: this.order ? this.order.slice(0, 1000) : null,
+      queue: this.queue.slice(from, from + 1000), index: this.index - from, order: this.order ? this.order.slice(0, 1000) : null,
       shuffle: this.shuffle, repeat: this.repeat, volume: this.vol, time: this.pos(),
     });
   },
@@ -727,6 +779,7 @@ const Player = {
     this.stopFade();
     clearTimeout(this.gapTimer); this.gapTimer = null;
     this.resetTrackState();
+    this.waitNet = null; clearTimeout(this._netJump); this.waitRadio = false;
     const a = this.audio;
     // Reuse the preloaded element if it already holds this song.
     if (!this.volLocked && this.preId === s.id && this.spare.getAttribute('src')) {
@@ -738,7 +791,7 @@ const Player = {
     this.preId = null;
     this.audio._fade = 1;
     this.applyVolume();
-    if (autoplay) this.audio.play().catch(() => {});
+    if (autoplay) this.start();
     this.sync(); this.persist();
     window.Radio?.maybeRefill();
   },
@@ -822,7 +875,7 @@ const Player = {
       old.pause(); old.removeAttribute('src'); old._song = null;
     }
     this.applyVolume();
-    a.play().catch(() => {});
+    this.start(a);
     this.sync(); this.persist();
     window.Radio?.maybeRefill();
   },
@@ -830,7 +883,8 @@ const Player = {
   toggle() {
     if (!this.current()) return;
     this.interrupted = 0; this.resumeOnShow = false;   // the listener took over: nothing resumes by itself after this
-    if (this.audio.paused) { this.sysPaused = false; this.audio.play().catch(() => {}); }
+    this.waitNet = null; clearTimeout(this._netJump); this.waitRadio = false;
+    if (this.audio.paused) { this.sysPaused = false; this.start(); }
     else { this.ownPause = Date.now(); this.stopFade(); this.audio.pause(); }
   },
 
@@ -863,9 +917,9 @@ const Player = {
   refresh(why, tries = 0) {
     const s = this.current(), a = this.audio;
     if (!s) return;
-    const p = this.pos(), where = `${document.hidden ? 'locked' : 'open'}${navigator.audioSession ? ', sound ' + navigator.audioSession.state : ''}`;
+    const p = this.pos(), st = navigator.audioSession?.state, where = `${document.hidden ? 'locked' : 'open'}${st ? ', sound ' + st : ''}`;
     this.ownPause = Date.now();
-    if (tries === 0 && Date.now() - (this.lastReload || 0) < 10000) { this.note(`${why} (${where}): just reloaded, play only`); a.play().catch(() => {}); return; }
+    if (tries === 0 && Date.now() - (this.lastReload || 0) < 10000) { this.note(`${why} (${where}): just reloaded, play only`); this.start(a); return; }
     this.lastReload = Date.now();
     // In the background (locked, or just another app on screen; a page can't tell which) reload now, which is what
     // works when unlocked, and do it once more when Maré comes back on screen in case the lock screen kept it silent.
@@ -882,7 +936,7 @@ const Player = {
       if (!stuck && !this.sessionOff()) return;
       this.note(`no sound after resume (${stuck ? 'not moving' : 'sound ' + navigator.audioSession.state}), pause + play`);
       this.ownPause = Date.now(); a.pause();
-      setTimeout(() => a.play().catch(() => {}), 300);
+      if (document.hidden) this.start(a); else setTimeout(() => this.start(a), 300);
     }, 3000);
   },
   // Load the song again at the same point (also used after a dropped stream).
@@ -890,7 +944,7 @@ const Player = {
     const a = this.audio;
     this.setSrc(a, s, p);
     if (!a._offset && p > 0.5) this.restore(a, s, p);
-    a.play().catch(() => {});
+    this.start(a);
   },
   // iOS ignores a position set too early: set it again on each step of loading until it sticks.
   restore(a, s, p) {
@@ -911,7 +965,12 @@ const Player = {
     if (!this.queue.length) return;
     this.note(why || (auto ? 'ended' : 'next tapped'));
     if (this.index < this.queue.length - 1) { this.index++; this.load(true); }
-    else if (this.repeat === 'all' || !auto) { this.index = 0; this.load(this.repeat === 'all' || !auto); if (!auto && this.repeat !== 'all') { this.ownPause = Date.now(); this.audio.pause(); } }
+    else if (auto && this.repeat !== 'all' && window.Radio?.state) {
+      // A radio or endless shuffle reached its last song before more arrived: wait for them instead of stopping.
+      this.waitRadio = true;
+      this.note('end of the queue, waiting for the radio to add songs');
+      window.Radio.maybeRefill();
+    } else if (this.repeat === 'all' || !auto) { this.index = 0; this.load(this.repeat === 'all' || !auto); if (!auto && this.repeat !== 'all') { this.ownPause = Date.now(); this.audio.pause(); } }
     else { this.ownPause = Date.now(); this.audio.pause(); this.seek(0); this.sync(); }
   },
 
@@ -943,6 +1002,8 @@ const Player = {
     this.queue.push(...songs);
     if (this.order) this.order.push(...songs);
     this.sync(); this.persist();
+    // The radio's new songs arrived after the last one ended: carry on.
+    if (this.waitRadio && songs.length && this.audio.ended) { this.waitRadio = false; this.note('the radio added songs, carrying on'); this.index++; this.load(true); }
   },
 
   removeAt(i) {
@@ -1053,10 +1114,14 @@ const Player = {
 
   // Reload the playing song at the point it stopped, when that was mid-song (a dropped or cut-short stream).
   // Up to 3 times per song, and only if it got further than last time; returns false when it gave up.
-  resume(why) {
+  // again: the server has just answered, so one more try is allowed even without progress (once per song).
+  resume(why, again) {
     const s = this.current(), p = this.pos(), d = s?.duration || 0, cut = this.cut?.id === s?.id ? this.cut : (this.cut = { id: s?.id, n: 0, p: -9 });
-    if (!(s && d > 20 && p >= 1 && p < d - 3 && cut.n < 3 && p > cut.p + 1)) return false;
-    cut.n++; cut.p = p;
+    if (!(s && d > 20 && p >= 1 && p < d - 3)) return false;
+    if (cut.n < 3 && p > cut.p + 1) cut.n++;
+    else if (again && !cut.again) cut.again = true;
+    else return false;
+    cut.p = p;
     this.note(why);
     const a = this.audio;
     this.reload(s, p);
@@ -1064,6 +1129,15 @@ const Player = {
   },
 
   onEnded() {
+    // A copy saved ahead that ends before the song does (the server's converter stopped early): forget it and play the
+    // rest live from that point, instead of skipping the second half.
+    const a = this.audio, s = this.current(), p = this.pos();
+    if (s && a._local && (a.getAttribute('src') || '').startsWith('/ahead/') && s.duration > 20 && p < s.duration - 3 && !window.Offline?.offline && navigator.onLine !== false) {
+      window.Ahead?.forget(s.id, true);
+      this.note(`saved copy ended early at ${Math.round(p)} s, carrying on live`);
+      this.reload(s, p);
+      return;
+    }
     // A stream cut short by a proxy or the network ends "normally" mid-song: pick the song up again where it stopped.
     if (this.repeat !== 'one' && this.resume(`cut off early, resuming (${this.diag()})`)) return;
     this.finishScrobble();
@@ -1079,14 +1153,15 @@ const Player = {
     const h = {
       play: () => {
         if (this.volLocked) this.note(`lock screen / headphones: play (${document.hidden ? 'locked' : 'open'})`);
-        this.interrupted = 0; this.resumeOnShow = false;
-        if (this.sysPaused && this.volLocked) { this.sysPaused = false; this.refresh('resumed after headphones'); } else this.audio.play();
+        this.interrupted = 0; this.resumeOnShow = false; this.waitNet = null;
+        if (this.sysPaused && this.volLocked) { this.sysPaused = false; this.refresh('resumed after headphones'); } else this.start();
       },
       // Locked iPhone: taking an earbud out arrives here (not as a plain pause), so treat it like the headphone pause
       // and reconnect the sound on the next play. A lock-screen pause tap gets the same harmless reload.
       pause: () => {
-        this.ownPause = Date.now(); this.stopFade(); this.audio.pause();
-        if (this.volLocked) { this.sysPaused = true; this.sysAt = Date.now(); this.note(`paused from lock screen or headphones (${document.hidden ? 'locked' : 'open'})`); }
+        this.ownPause = Date.now(); this.stopFade(); this.audio.pause(); this.waitNet = null;
+        // (no sysAt: a pause the listener made never counts as a call)
+        if (this.volLocked) { this.sysPaused = true; this.sysAt = 0; this.note(`paused from lock screen or headphones (${document.hidden ? 'locked' : 'open'})`); }
       },
       previoustrack: () => this.prev(), nexttrack: () => this.next(false, 'headset / media key'),
       seekto: (e) => { if (e.seekTime != null) this.seek(e.seekTime); },
@@ -1374,7 +1449,7 @@ View.album = async (main, params, id) => {
         <div class="art">${artImg(a.coverArt, 600, a.name)}</div>
         <div>
           <div class="detail-kicker">${a.isCompilation ? 'Compilation' : 'Album'}</div>
-          <h1>${esc(a.name)}</h1>
+          <h1${titleSize(a.name)}>${esc(a.name)}</h1>
           ${a.artistId ? `<a class="detail-artist" href="#/artist/${esc(a.artistId)}">${esc(a.artist)}</a>` : `<div class="detail-artist">${esc(a.artist || '')}</div>`}
           <div class="detail-meta">${esc(meta)}</div>
           ${typeof Rating !== 'undefined' ? `<div class="album-rate"><span class="label">Your rating</span>${Rating.stars(a.userRating || 0, `data-kind="album" data-id="${esc(a.id)}"`)}</div>` : ''}
@@ -1478,7 +1553,7 @@ View.artist = async (main, params, id) => {
   main.innerHTML = `<header class="profile">
       <div class="profile-text">
         <div class="detail-kicker">Artist · ${plural(list.length, 'album')}</div>
-        <h1>${esc(a.name)}</h1>
+        <h1${titleSize(a.name)}>${esc(a.name)}</h1>
         <div class="profile-acts">
           <button class="hero-play" data-act="play-artist" data-id="${esc(a.id)}" aria-label="Play ${esc(a.name)}, shuffled">${icon('play')}Play</button>
           <button class="hero-radio" data-act="radio-artist" data-id="${esc(a.id)}">${icon('radio')}Radio</button>
@@ -1561,7 +1636,7 @@ View.playlist = async (main, params, id) => {
       <div class="art">${artImg(p.coverArt, 600, p.name)}</div>
       <div>
         <div class="detail-kicker">Playlist</div>
-        <h1>${esc(p.name)}</h1>
+        <h1${titleSize(p.name)}>${esc(p.name)}</h1>
         <div class="detail-meta">${esc(p.comment || '')}${p.comment ? ' · ' : ''}${plural(songs.length, 'song')}, ${fmtLong(p.duration)}</div>
         <div class="detail-actions">
           <button class="btn btn-primary" data-act="play-playlist" data-id="${esc(p.id)}">${icon('play')}Play</button>
@@ -1741,7 +1816,7 @@ const UI = {
       if (turned) { main.classList.remove('turn'); void main.offsetWidth; main.classList.add('turn'); }
       start();
     }
-    try { await p; this.backButton(r, main, true); }
+    try { await p; this.backButton(r, main, true); this.restoreScroll(); }
     catch (e) {
       if (e.code === 40 || e.code === 41) { this.logout(); return; }
       main.innerHTML = `<div class="empty"><h3>Couldn't load this page</h3><p>${esc(e.message)}</p><button class="btn" data-act="reload">Try again</button></div>`;
@@ -1750,7 +1825,19 @@ const UI = {
 
   // Phone: a back arrow on every page that isn't one of the three tabs. Pages that open with a colour header to the
   // top edge (album, artist, playlist) carry it on that header; the others make room for it above their title.
-  trail: [location.hash],
+  trail: [location.hash], scrolls: {}, backTo: 0,
+  // Going back: scroll to where the page was. Long lists draw (and load more) in steps, so keep trying for a moment.
+  restoreScroll() {
+    const y = this.backTo, m = $('#main'), t0 = Date.now(), h = location.hash;
+    this.backTo = 0;
+    if (!y) return;
+    const step = () => {
+      if (location.hash !== h) return;
+      m.scrollTop = y;
+      if (Math.abs(m.scrollTop - y) > 4 && Date.now() - t0 < 3000) setTimeout(step, 100);
+    };
+    step();
+  },
   backButton(r, main, drawn) {
     const b = $('.back-btn'), app = $('.app');
     if (!b || !app) return;
@@ -1920,7 +2007,12 @@ const actions = {
   'open-queue': () => UI.openNP('queue'),
   'close-np': () => UI.closeNP(),
   // Phone: the arrow at the top left. Back through the pages opened in this visit; with none, up to the Library.
-  back: () => { if (UI.trail.length > 1) history.back(); else location.hash = '#/library'; },
+  // After a page was opened from Now Playing, Now Playing's own history step is still there (same address, nothing to
+  // see): step over it, so one tap goes back.
+  back: () => {
+    if (UI.trail.length <= 1) { location.hash = '#/library'; return; }
+    if (history.state?.np && $('#np').hidden) history.go(-2); else history.back();
+  },
   'np-view': (el) => UI.setNPView(el.dataset.view),
   jump: (el) => Player.jump(+el.dataset.i),
   'q-remove': (el) => Player.removeAt(+el.dataset.i),
@@ -2004,7 +2096,11 @@ window.addEventListener('hashchange', () => {
   if (!$('#np').hidden) { $('#np').hidden = true; }
   // The pages opened in this visit, so the back arrow knows whether there is anything to go back to.
   const t = UI.trail, h = location.hash;
-  if (t.length > 1 && t[t.length - 2] === h) t.pop(); else if (t[t.length - 1] !== h) t.push(h);
+  UI.scrolls[t[t.length - 1]] = $('#main').scrollTop;   // where the page we leave was scrolled to
+  const back = t.length > 1 && t[t.length - 2] === h;
+  if (back) t.pop(); else if (t[t.length - 1] !== h) t.push(h);
+  UI.backTo = back ? UI.scrolls[h] || 0 : 0;
+  UI.navs = (UI.navs || 0) + 1;   // a new visit (the globe opens un-zoomed on each)   // going back lands where you were (long lists of albums, artists…)
   UI.render();
 });
 window.addEventListener('popstate', (e) => { if (!e.state?.np) UI.closeNP(true); });
@@ -2021,7 +2117,8 @@ $('#main').addEventListener('scroll', () => {
   const np = $('#np');
   let y0 = null, dy = 0;
   np.addEventListener('touchstart', (e) => {
-    if (e.target.closest('input, .np-queue')) { y0 = null; return; }
+    // Not from the lists that scroll (Up Next, lyrics): dragging down there means "show me the earlier lines".
+    if (e.target.closest('input, .np-queue, .np-lyrics')) { y0 = null; return; }
     y0 = e.touches[0].clientY; dy = 0;
   }, { passive: true });
   np.addEventListener('touchmove', (e) => {
@@ -2101,9 +2198,12 @@ function start() {
   // enough to otherwise render before the offline handling exists.
   if (document.readyState === 'loading') await new Promise((r) => document.addEventListener('DOMContentLoaded', r, { once: true }));
   if (!API.load()) { showLogin(); return; }
-  try { await API.call('ping'); start(); }
-  catch (e) {
-    if (e.code === 40 || e.code === 41) { API.clear(); showLogin('Your session expired. Sign in again.'); }
-    else start();   // server unreachable: still show the shell, pages will show the error
-  }
+  // A server that is slow to answer (or not there) no longer leaves an empty screen: after 1.2 s Maré starts anyway
+  // (pages come from memory, downloads play) and the answer is dealt with when it comes.
+  const ping = API.call('ping');
+  const early = await Promise.race([ping.then(() => 'ok', (e) => e), new Promise((r) => setTimeout(() => r('slow'), 1200))]);
+  const expired = (e) => e && (e.code === 40 || e.code === 41);
+  if (expired(early)) { API.clear(); showLogin('Your session expired. Sign in again.'); return; }
+  start();   // server unreachable: still show the shell, pages will show the error
+  if (early === 'slow') ping.catch((e) => { if (expired(e)) { API.clear(); location.reload(); } });
 })();

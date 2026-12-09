@@ -203,6 +203,8 @@ const Atlas = {
   async mount(box) {
     if (!box) return;
     this.box = box;
+    // The same visit (the page redrew itself, e.g. when the catalog finished): keep the zoom. A new visit opens un-zoomed.
+    this.again = this.visit === UI.navs; this.visit = UI.navs;
     box.innerHTML = `<section class="section atlas"><div class="section-head"><h2>Where Your Artists Are From</h2></div>
       <p class="section-note atlas-note">Loading the map…</p><p class="section-note atlas-places" hidden></p>
       <div class="atlas-grid"><div class="atlas-globe"></div><div class="atlas-side"></div></div></section>`;
@@ -344,9 +346,18 @@ const Atlas = {
     this.rim = svg.appendChild(el('circle', { class: 'gl-rim', cx: S / 2, cy: S / 2, r: this.R }));
     host.textContent = ''; host.appendChild(svg);
     host.insertAdjacentHTML('beforeend', `<button class="atlas-out" data-act="atlas-out" hidden>${icon('back')}Whole globe</button>`);
-    this.svg = svg; this.grat = grat; this.zoom = 1; this.flying = false;
+    this.svg = svg; this.grat = grat; this.flying = false;
+    if (!this.again) this.zoom = 1;
     this.ensurePaths();
     this.draw();
+    if (this.zoom > 1.05) this.loadDetail().then(() => { this.ensurePaths(); this.sharpen(); }).catch(() => {});
+    // Only turn while the globe can be seen (scrolled out of sight it kept redrawing, which costs battery).
+    this.inView = true;
+    this.io?.disconnect();
+    if ('IntersectionObserver' in window) {
+      this.io = new IntersectionObserver((es) => { this.inView = es[es.length - 1].isIntersecting; if (this.inView && this.spin) this.turn(); });
+      this.io.observe(svg);
+    }
 
     // Drag to turn (or, zoomed in, to move the map). On touch screens a sideways drag turns the whole globe and an
     // up/down drag still scrolls the page; zoomed in, the finger moves the map both ways.
@@ -412,10 +423,12 @@ const Atlas = {
   },
   // Turns slowly by itself until it is touched.
   turn() {
+    if (this.turning) return;
+    this.turning = true;
     let last = performance.now();
     const step = (t) => {
-      if (!this.spin || !this.svg?.isConnected) return;
-      if (!document.hidden) { this.rot = [this.rot[0] + (t - last) * 0.006, this.rot[1]]; this.draw(); }
+      if (!this.spin || !this.svg?.isConnected || !this.inView || document.hidden) { this.turning = false; return; }
+      this.rot = [this.rot[0] + Math.min(100, t - last) * 0.006, this.rot[1]]; this.draw();
       last = t;
       requestAnimationFrame(step);
     };
@@ -487,6 +500,7 @@ Object.assign(actions, {
 });
 
 // Esc leaves the zoomed view (when nothing else is open on top of the page).
+document.addEventListener('visibilitychange', () => { if (!document.hidden && Atlas.spin && Atlas.inView && Atlas.svg?.isConnected) Atlas.turn(); });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && Atlas.zoom > 1.05 && Atlas.svg?.isConnected && $('#np')?.hidden !== false && !$('.sheet')) Atlas.zoomOut();
 });

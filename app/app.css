@@ -1004,7 +1004,7 @@ input[type="range"]:hover::-moz-range-thumb { opacity: 1; }
   .np.view-queue .np-art-wrap, .np.view-lyrics .np-art-wrap { display: none; }
 }
 
-@media (max-width: 760px) {
+@media (max-width: 700px) {
   :root { --player-h: 60px; }
   body { font-size: 16px; }
   .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
@@ -1151,7 +1151,7 @@ input[type="range"]:hover::-moz-range-thumb { opacity: 1; }
 .pl-row { display: grid; grid-template-columns: 170px 1fr; gap: 2px 14px; padding: 8px 0; border-bottom: 1px solid var(--line); font: 600 14px var(--font); }
 .pl-row b { text-transform: uppercase; letter-spacing: .06em; font-size: 12.5px; }
 .pl-row i { grid-column: 2; font-style: normal; font-size: 12.5px; color: var(--ink-2); }
-@media (max-width: 760px) { .pl-row { grid-template-columns: 1fr; } .pl-row i { grid-column: 1; } }
+@media (max-width: 700px) { .pl-row { grid-template-columns: 1fr; } .pl-row i { grid-column: 1; } }
 
 /* Moments */
 .tag-now { margin-left: 12px; padding: 3px 8px; vertical-align: middle; background: var(--accent); color: #fff; font: 700 11px var(--font); letter-spacing: .12em; text-transform: uppercase; }
@@ -1241,14 +1241,14 @@ input[type="range"]:hover::-moz-range-thumb { opacity: 1; }
 /* The progress bar in Now Playing: same thin line, twice the height to put a finger on. */
 .touch .np-scrub { height: 36px; margin: -9px 0; }
 
-@media (max-width: 760px) {
+@media (max-width: 700px) {
   .q-long { display: none; }   /* Up Next: "Save" fits beside the heading, "Save as Playlist" doesn't */
 }
 
 /* ---------- 1.8.3: one way back on phones, one "…" in Now Playing ---------- */
 .np-top-space { width: 36px; flex: none; }   /* where the second "…" was: keeps the tabs in the middle */
 .back-btn { display: none; }
-@media (max-width: 760px) {
+@media (max-width: 700px) {
   /* A back arrow at the top left of every page that isn't one of the three tabs (UI.backButton). */
   .back-btn {
     display: grid; place-items: center; position: fixed; z-index: 3; left: 12px; top: max(10px, env(safe-area-inset-top));
@@ -1292,3 +1292,37 @@ input[type="range"]:hover::-moz-range-thumb { opacity: 1; }
 .atlas-out svg { width: 16px; height: 16px; }
 .atlas-out:hover { background: var(--ink); color: var(--bg); }
 .touch .atlas-out { height: 44px; }
+
+/* ---------- 1.9.1: from the iPhone audit ---------- */
+/* Song rows: a long title gives way to its stars (a 5-star song with a long title looked unrated). */
+.track .t-title { display: flex; align-items: baseline; }
+.track .t-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.track .t-rating { flex: none; }
+/* Long album / playlist / artist names ("Deluxe Edition", "Live at…") in a smaller size. */
+.sleeve-front h1.h-long, .detail h1.h-long, .profile h1.h-long { font-size: clamp(40px, 4.4vw, 80px); }
+.sleeve-front h1.h-xlong, .detail h1.h-xlong, .profile h1.h-xlong { font-size: clamp(32px, 3.4vw, 60px); line-height: .9; }
+/* A long word that has to break gets a hyphen where the language allows one. */
+.sleeve-front h1, .detail h1, .profile h1, .np-title, .atlas-sel h3, .az-head { -webkit-hyphens: auto; hyphens: auto; }
+/* Under the globe: long artist names wrap inside their button. */
+.atlas-sel .chip { height: auto; min-height: 36px; max-width: 100%; padding: 6px 12px; overflow-wrap: anywhere; }
+/* Album rating: on a narrow header (iPad mini) the stars go under "Your rating" instead of past the edge. */
+.album-rate { flex-wrap: wrap; row-gap: 4px; }
+/* Offline notice: the icon keeps its shape. */
+.offline-bar svg { flex: none; }
+/* Login: "Server address" is a line you can hit with a thumb. */
+.login-adv summary { padding: 11px 0; margin-bottom: 0; }
+
+/* Touch screens: thumb-sized places to tap (the look stays the same). */
+.touch .offline-bar { padding-top: 0; padding-bottom: 0; }
+.touch .offline-bar a, .touch .offline-bar .ob-close { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; justify-content: center; }
+.touch .offline-bar span { padding: 8px 0; }
+.touch .np-artist { padding: 12px 0; margin: -4px 0 -12px; }   /* same place, a taller line to tap */
+.touch .np-times .np-quality { padding: 13px 0; margin-top: -13px; margin-bottom: -13px; }
+.touch .az { display: grid; grid-template-columns: repeat(auto-fill, minmax(26px, 1fr)); }
+.touch .az a { min-width: 0; height: 40px; }
+
+@media (max-width: 700px) {
+  .sleeve-front h1.h-long, .detail h1.h-long, .profile h1.h-long { font-size: 46px; }
+  .sleeve-front h1.h-xlong, .detail h1.h-xlong, .profile h1.h-xlong { font-size: 34px; }
+  .vbar-l { font-size: 11px; }   /* Your Year: month names you can read */
+}
