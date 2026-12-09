@@ -71,6 +71,7 @@ class H(SimpleHTTPRequestHandler):
             if STATE.get('down'): s.close_connection=True; s.connection.shutdown(2); return   # network failure (test_round8)
             if STATE.get('navi'): return navi_stream(s,q)
             if STATE.get('hires') and q.get('format')=='raw': return hires_stream(s,q)
+            if r14_wants(q): return r14_stream(s,q)
             rng=s.headers.get('Range'); data=WAV
             if STATE.get('real'):
                 d=next((x['duration'] for x in songs if x['id']==q['id']),8)-int(q.get('timeOffset') or 0)
@@ -393,4 +394,80 @@ def do_GET2(s):
         s.send_response(404); s.end_headers(); return
     return _get2(s)
 H.do_GET=do_GET2
-ThreadingHTTPServer(('127.0.0.1',8765),H).serve_forever()
+# test_round14 (phone playback edge cases). Converted streams = requests with a format (what saved-ahead copies fetch):
+# /__conv?<mode>[&<id>,<id>] applies <mode> to those songs (all songs when no ids): cut = a complete, valid file of half
+# the song (the converter stopped early, HTTP says all is well), hang = headers then nothing until the mode is cleared,
+# slow<N> = answer after N seconds, fail = HTTP 500. /__conv? clears it.
+# /__trickle?1: originals (no format) arrive at twice the playing speed, so they are never fully loaded early on; such a
+# stream is cut at the network level as soon as /__down?1 or /__livefail?1 is set. /__livefail?1 also refuses new
+# original streams (the API keeps answering). /__hangapi?1: every other /rest/ call (ping…) waits until it is cleared.
+# /__hold?<id>: a stream that sends its header and the first 3 s, then nothing until /__hold? (a stuck answer).
+# /__swver?<v>: sw.js is served with VERSION = <v> (a new release's service worker). /__swver? = the real file.
+def r14_wants(q):
+    c=STATE.get('conv')
+    if q.get('format') and q.get('format')!='raw' and c and (not c[1] or q['id'] in c[1]): return True
+    if not q.get('format') and (STATE.get('trickle') or STATE.get('livefail')): return True
+    return False
+def r14_wav(q, part=1.0):
+    d=next((x['duration'] for x in songs if x['id']==q['id']),8)-int(q.get('timeOffset') or 0)
+    return tone(max(1,int(d*part)))
+def r14_stream(s,q):
+    c=STATE.get('conv')
+    if q.get('format') and q.get('format')!='raw':
+        mode=c[0]; log.append(f"conv {mode} {q['id']}")
+        if mode=='fail': s.send_response(500); s.send_header('Content-Length','0'); s.end_headers(); return
+        if mode=='hang':
+            data=r14_wav(q); s.send_response(200); s.send_header('Content-Type','audio/wav'); s.send_header('Content-Length',str(len(data))); s.end_headers()
+            try:
+                s.wfile.write(data[:44]); s.wfile.flush()
+                while (STATE.get('conv') or ('',))[0]=='hang': time.sleep(0.2)
+                s.wfile.write(data[44:]); log.append(f"conv hang {q['id']} released")
+            except Exception: pass
+            return
+        if mode.startswith('slow'): time.sleep(float(mode[4:] or 5))
+        data=r14_wav(q, 0.5 if mode=='cut' else 1.0)
+        s.send_response(200); s.send_header('Content-Type','audio/wav'); s.send_header('Content-Length',str(len(data))); s.end_headers(); s.wfile.write(data)
+        log.append(f"conv {mode} {q['id']} sent {len(data)}"); return
+    # an original
+    if STATE.get('livefail'): log.append('livefail '+q['id']); s.close_connection=True; s.connection.shutdown(2); return
+    data=r14_wav(q); rng=s.headers.get('Range'); a=0; b=len(data)-1
+    if rng:
+        a,b=rng.replace('bytes=','').split('-'); a=int(a or 0); b=min(int(b),len(data)-1) if b else len(data)-1
+        s.send_response(206); s.send_header('Content-Range',f'bytes {a}-{b}/{len(data)}')
+    else: s.send_response(200)
+    body=data[a:b+1]
+    s.send_header('Accept-Ranges','bytes'); s.send_header('Content-Type','audio/wav'); s.send_header('Content-Length',str(len(body))); s.end_headers()
+    rate=32000; step=3200; i=0
+    try:
+        while i<len(body):
+            if STATE.get('down') or STATE.get('livefail'):
+                log.append(f"trickle {q['id']} cut at {a+i}"); s.close_connection=True; s.connection.shutdown(2); return
+            s.wfile.write(body[i:i+step]); s.wfile.flush(); i+=step; time.sleep(step/rate)
+    except Exception: pass
+def r14_hold(s,q):
+    data=r14_wav(q); s.send_response(200); s.send_header('Accept-Ranges','none'); s.send_header('Content-Type','audio/wav'); s.send_header('Content-Length',str(len(data))); s.end_headers()
+    try:
+        s.wfile.write(data[:44+16000*3]); s.wfile.flush()
+        while STATE.get('hold'): time.sleep(0.2)
+        s.wfile.write(data[44+16000*3:])
+    except Exception: pass
+_get3=H.do_GET
+def do_GET3(s):
+    u=urlparse(s.path); q={k:v[0] for k,v in parse_qs(u.query).items()}
+    if u.path=='/__conv':
+        mode,_,ids=u.query.partition('&'); STATE['conv']=(mode,set(x for x in ids.split(',') if x)) if mode else None
+        return s.send_json({'conv':[mode,ids]})
+    if u.path in ('/__trickle','/__livefail','/__hangapi'): STATE[u.path[3:]]=u.query=='1'; return s.send_json({k:v for k,v in STATE.items() if k!='conv'})
+    if u.path=='/__hold':
+        if u.query: STATE['hold']=True; return r14_hold(s,{'id':u.query})
+        STATE['hold']=False; return s.send_json({'hold':False})
+    if u.path=='/__swver': STATE['swver']=unquote(u.query); return s.send_json({'swver':STATE['swver']})
+    if u.path=='/sw.js' and STATE.get('swver'):
+        b=open(os.path.join(ROOT,'sw.js')).read().replace("const VERSION = '","const VERSION = '"+STATE['swver']+"-",1).encode()
+        s.send_response(200); s.send_header('Content-Type','text/javascript'); s.send_header('Cache-Control','no-cache'); s.send_header('Content-Length',str(len(b))); s.end_headers(); return s.wfile.write(b)
+    if STATE.get('hangapi') and u.path.startswith('/rest/') and 'stream' not in u.path:
+        log.append('hung '+u.path)
+        while STATE.get('hangapi'): time.sleep(0.2)
+    return _get3(s)
+H.do_GET=do_GET3
+ThreadingHTTPServer(('127.0.0.1',int(os.environ.get('MARE_MOCK_PORT','8765'))),H).serve_forever()
