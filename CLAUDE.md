@@ -34,7 +34,7 @@ interface and Spotify-style discovery built on **ListenBrainz**. It is a persona
 app/            The web app (static files, no framework, no build step needed to run)
   index.html    Shell: sidebar, main, player bar, Now Playing overlay, tab bar
   app.css       All styles, "Sleeve" design (light "paper" / dark "night edition" via prefers-color-scheme,
-                mobile at ≤760px, NP stacks at ≤1000px)
+                mobile at ≤700px (760px before 1.9.1), NP stacks at ≤1000px)
   fonts/        Archivo (condensed display + UI) and Newsreader (serif), latin subsets, OFL.
   app.js        Core: API client (token auth, MD5), song registry, Player (2-element engine), views, router, UI
   discover.js   Round 2: ListenBrainz client, library matching, Radio, Lyrics, Home discovery rows, Settings view
@@ -61,13 +61,16 @@ app/            The web app (static files, no framework, no build step needed to
 build/
   mare.sh.in    Installer template (bash). __VERSION__ is replaced. The installer downloads the app from GitHub.
   build.sh      build/build.sh <version>  -> checks the scripts and versions, writes app/legacy/ and ./mare.sh
+  mare-geo.py   1.9.0: the globe's server job (Python 3, standard library only). build.sh puts it inside mare.sh
+                (`geo_script()`), which installs it as /usr/local/bin/mare-geo. Same rules as `Geo` in app/atlas.js:
+                change both together.
   globe.sh      Rebuilds app/globe-lib.js from npm packages (d3-geo, topojson-client, world-atlas, i18n-iso-countries).
   legacy.py     iOS 12 stand-ins added to legacy/app.css (clamp → max/min, square covers, NP cover size, inset, color-mix)
 test/
   mock_server.py  Mock Navidrome (/rest) + ListenBrainz (/lb/1) + static files, port 8765. User demo / secret
   test_*.py       Playwright browser tests (desktop + mobile, light + dark); screenshots to test-output/
                   (core, discovery, round3 = playlists/downloads/offline, round4 = collection + ratings + player bar,
-                  round5 = shopping list + time machine, round6 = Moments, round7 = front page cache + play counts + ratings sync, round8 = iPhone player (tap-to-seek, reload position, ahead copies offline), round9 = three dots + shuffle + globe, round10 = iPhone after a call + phone audit fixes, round11 = hi-res sample check + towns for the globe (needs ffmpeg), round12 = the globe's zoom, mobile = long phone session (stops, skips, long tasks), legacy = the iOS 12 copy; the mock also answers /mb/* like MusicBrainz)
+                  round5 = shopping list + time machine, round6 = Moments, round7 = front page cache + play counts + ratings sync, round8 = iPhone player (tap-to-seek, reload position, ahead copies offline), round9 = three dots + shuffle + globe, round10 = iPhone after a call + phone audit fixes, round11 = hi-res sample check + towns for the globe (needs ffmpeg), round12 = the globe's zoom, round13 = the server's globe job and the app reading its file, mobile = long phone session (stops, skips, long tasks), legacy = the iOS 12 copy; the mock also answers /mb/* like MusicBrainz)
   browser.py      Picks the browser for every suite: MARE_BROWSER=chromium (default; finds /opt/pw-browsers/chromium by
                   itself), firefox (the owner's desktop browser) or webkit (Safari's engine). Install with
                   `pip install playwright==1.65.2`, `playwright install webkit firefox`, `playwright install-deps webkit`
@@ -86,6 +89,19 @@ test/
   audit_phone.py  Not a pass/fail suite: walks every screen at phone size (AUDIT_SIZE=375x667, AUDIT_SCHEME=dark,
                   MARE_BROWSER=webkit) and prints what is off screen, cut off, selectable, tiny or smaller than a thumb
                   (touch areas made with ::after count), saving a screenshot of each page top and bottom. Needs the mock.
+  audit_iphone.py 1.9.1, not pass/fail either: many fake iPhones (WebKit, iPhone rules, faked lock / audioSession /
+                  media session) play long sessions at once against the REAL Navidrome, each through its own real Caddy
+                  (the installer's caddyfile()) and a relay that can slow, stall or cut the "signal". Phones A–I = owner's
+                  settings / original live / weak signal / no signal / calls & AirPods / iOS clears & closes / busy listener /
+                  iOS 12 / converter cuts songs (fakeffmpeg). AUDIT_MIN, AUDIT_PHONES, AUDIT_PORT_SHIFT, MARE_ND_DIR;
+                  writes <out>/audit-iphone/report.json. A full run is ~1 h 40 min and heavy (WebKit ~25% CPU per phone).
+  fakeffmpeg/     ffmpeg stand-in for that Navidrome: with probability AUDIT_CUT it cuts a conversion short (-t), like a
+                  converter that stops early; logs to AUDIT_CUT_LOG.
+  test_round14.py iPhone playback edge cases 1–8 (cut / stuck copies, new release, hung requests, network drop, quality
+                  change, endless shuffle after reopening, queue > 1000). CASES=…, DROP=seconds. Prints PROBLEM per failure.
+  test_round15.py "after a call" with audioSession as Safari really ships it (type only, no state/statechange), cases a–h + 0.
+                  a and d (music back by itself while still LOCKED) and f (never hidden) stay PROBLEM by design: see 1.9.1.
+                  The mock listens on MARE_MOCK_PORT (default 8765), so several suites can run at once.
   run.sh          Starts the mock and runs all suites
   fakepve/        Fake pct/pveam/pvesh/pvesm/systemctl to exercise mare.sh without Proxmox
 mare.sh         The built installer (~13 KB); this is what the owner's curl command downloads. Commit it with every release.
@@ -101,6 +117,7 @@ so every patch is in place before the first render (offline, the ping fails fast
 - **Auth**: Subsonic token auth (`t = md5(password + salt)`), session in localStorage `mare.session`.
   `API.base` is empty when served by the Maré container (same origin; Caddy proxies `/rest/*` to Navidrome).
 - **Caddy routes** (written by mare.sh): `/rest/*` → Navidrome (optional BaseUrl rewrite, streaming flush),
+  `/geo.json` → `/var/lib/mare/geo` (1.9.0, the server's own artist lookups),
   `/lb/*` → `https://api.listenbrainz.org` (prefix stripped, so the browser never needs CORS), `/mb/*` →
   `https://musicbrainz.org/ws/2/*` with a `Mare/<version>` User-Agent (MusicBrainz requires one), everything else → app
   with `index.html` fallback. App shell files (`/`, `*.js`, `*.css`, manifest) are served `Cache-Control: no-cache`.
@@ -480,6 +497,79 @@ uses `LANG=C.UTF-8` to avoid locale noise.
   file can't be fetched the coarse map stays. A pick from the list scrolls the globe back into view (on phones the list
   is under it). The globe opens un-zoomed on every visit. `globe-lib.js` now also exports `geoArea` and `feature`.
   Not built: town dots (waiting for the owner's town count), pinch / wheel zoom, labels.
+  Test notes from this release: the "Connect ListenBrainz" sheet is shown 0.6 s after Maré starts, and test_navidrome's
+  `if count(): click` lost that race twice in one run (a click on `.track` "intercepted by sheet-wrap"); it now uses
+  `close_sheet()`, which waits for the sheet. In Chromium the iPhone-rules check "song 1 starts within 2.5 s" can read
+  ~2.6 s for a whole sandbox session (the sound device's state, even after restarting PulseAudio): run the same test
+  against the previous release (`git archive <commit> app`, mock pointed at that folder) before blaming the code; here
+  1.8.4 and 1.8.5 both gave 2.6 s. The owner's server installed 1.8.5 at 18:40 UTC on 28 Nov 2026.
+- **1.9.0** "the server looks up the artists" (the owner: "still updating device by device"; chose the server, with
+  their own Navidrome login). The first job the container does on library data, kept as a timer job like the updater,
+  not a daemon. **Job:** `build/mare-geo.py` → `/usr/local/bin/mare-geo`, `mare-geo.service` (oneshot, `User=mare`,
+  `NoNewPrivileges`; no namespace sandboxing, which can fail in an LXC) + `mare-geo.timer` (hourly, 3 min after boot).
+  It reads `/etc/mare.conf` (NAVIDROME) and `/etc/mare-navidrome` (`NAV_USER`, `NAV_TOKEN` = md5(password+salt),
+  `NAV_SALT`; owner mare, mode 600; the password is never stored), lists `getArtists`, asks musicbrainz.org directly
+  (1.1 s apart, Maré's User-Agent) with the same rules as `Geo.find/pick/area/placeOf`, and writes
+  `/var/lib/mare/geo/geo.json` atomically: `{v:1, a, p, areas, t (day an artist was last not found), total, pending,
+  state: ok|working|failed, note, at}`. Saved every 20 artists; a busy MusicBrainz stops the run without recording
+  anything; not-found artists are asked again after 30 days; artists gone from the library are dropped; a refused login
+  or silent Navidrome sets `state: failed` with a note and keeps earlier results. Env for tests: `MARE_ROOT`,
+  `MARE_MB`, `MARE_MB_GAP`. **Installer:** the host command asks for a Navidrome user (Enter skips) and password
+  (`read -s`), checks them with a ping from the container, and pushes the login file; `push_geo` installs the job,
+  the user `mare`, Python (`apt-get install python3` only when a login exists) and starts the first run;
+  `install_geo_local` (called by `--apply`) refreshes the job's files and never touches the login; the timer is only
+  enabled with a login. Caddy: `handle /geo.json { root * /var/lib/mare/geo … }` (outside the app folder; 404 when not
+  set up). **App:** `Geo.sync()` fetches `geo.json`; when present `Geo.server` = its `{at,total,pending,state,note}`,
+  the file's answers are merged over what the browser had (`D.srv` kept in `mare.geo` for offline), `build()` does
+  nothing, and `Atlas.watch()` re-reads every 30 s while the server is still working. Notes: "Looked up by your Maré
+  server for all your devices (last run …)" / "Your Maré server is finding out… N of M" / "couldn't do its lookups:
+  <note>"; no "Try them again" in server mode; Settings → Maré → "Globe lookups" (`geoStatus`). Without the file:
+  exactly the 1.8.x behaviour. Checked: the job against the mock (round13) and against the REAL MusicBrainz with 12
+  names from the owner's library (12 of 12 as the browser rules gave; 9 of 10 placed ones have a town); the host
+  path with test/fakepve driven through `script -qec "bash mare.sh" /dev/null < answers` (it gives the installer the
+  terminal its questions read from), the job run as user mare, and `/geo.json` through the real Caddy 2.6.2.
+  `geo.json` is readable by anyone who can open Maré's address (artist ids with country codes and town names, no
+  artist names); the owner was told. Not testable here: the real container (Python install, systemd timer).
+
+- **1.9.1** "keeps playing" (everything from the iPhone audit, report at claude.ai/artifact/UmqsdeuHDF52zYEh1QhdUv; the
+  owner chose "all in one"). The long fake-iPhone listen (audit_iphone.py, 9 phones, ~15 h) showed the 1.7.0 design holds;
+  the stops came from these, each reproduced in test_round14/15 first. **Saved copies:** sw.js no longer deletes
+  `mare-ahead` on activate (every self-update wiped them while the list still named them); `Ahead.check()` (at load and
+  every run) drops listed copies that aren't in the cache. A copy is only stored when it is whole (`Ahead.whole`:
+  Ogg Opus length from the last page's granule minus pre-skip, WAV from its header, MP3 by size ≥ 70% of kbps × length);
+  a short one counts in `Ahead.bad` (2 = that song streams live). A copy that still ends early (`onEnded`, /ahead/, > 3 s
+  before the tag) is forgotten and the song carries on LIVE from that point (it used to skip the second half).
+  `stallCheck` now also watches copies: reload the copy once, then live. `fetchCopy` gives up after 15 s without data
+  ('stuck' twice = live). **Time limits:** `API.call` takes `timeout` (AbortController), ping 4 s (login 30 s); boot
+  starts the app after 1.2 s whatever the ping does (no blank screen on a slow server; an expired session still goes to
+  login). **Lost signal:** `offlineFallback` without a copy of THIS song pauses and remembers (`Player.waitNet`);
+  `Offline.setOffline(false)` → `Player.netBack()` reloads at that point; pings every 5 s while waiting (`Offline.hurry`);
+  after 30 s still offline the next saved song plays. toggle / load / lock-screen buttons forget it. After an error,
+  once the server answers, `resume(why, true)` allows one extra try without progress. **Calls:** Safari has no
+  `audioSession.state`/`statechange`, so an element pause Maré didn't cause while hidden, or one followed within 1.5 s
+  by the page being hidden (the call screen), counts as an interruption; the music carries on when Maré is back on
+  screen (within 15 min). Not while still locked: there is no signal that the call ended, and retrying play() while
+  hidden could fight another app for the sound. A lock-screen pause (earbuds out when locked) has `sysAt = 0` and never
+  counts. Known side effect: a video in another app that pauses Maré also counts, so Maré carries on when you come back to
+  it. test_round15 a/d (locked) and f (never hidden) stay PROBLEM on purpose. **Endless shuffle / radio:** `Radio.save`
+  (localStorage `mare.radio`: kind, small seed, label) and `Radio.restore()` (Player.init); `maybeRefill` returns its
+  promise and retries a failed refill after 5 s then every 20 s (max 10); at the queue's end with a radio `next()` waits
+  (`waitRadio`) and `addToQueue` carries on. `persist()` keeps a 1000-song window from 100 before the playing song.
+  **Settings phone quality** goes through `Quality.setPhone` (the playing song moves to the live stream before the copies
+  go). **Act at once while hidden** (skip after error, pause + play); `Player.start(el)` logs every refused play()
+  ("play refused: NotAllowedError …"); no more ", sound undefined" in log lines.
+  **Screens:** dragging down in the lyrics no longer closes Now Playing; the back action steps over Now Playing's own
+  history entry (`history.go(-2)`) so one tap goes back; going back restores the page's scroll (`UI.scrolls`,
+  `restoreScroll`, retried for 3 s while lists load); long titles get `.h-long` / `.h-xlong` (`titleSize`, > 24 / > 48
+  characters: 46 / 34 px on phones); song rows put the title in `.t-name` so the stars are never cut; the phone layout
+  is now ≤ 700 px (was 760), so an iPad mini (744) gets the computer layout; album stars wrap on narrow headers; globe
+  chips wrap; the globe only turns while on screen (IntersectionObserver) and keeps its zoom when the Collection page
+  redraws in the same visit (`UI.navs`); bigger taps (offline notice, NP artist and quality label, A–Z as a grid of
+  40 px rows, login "Server address"); offline albums open at the top; one "load more" watcher at a time; Scan library
+  ends after two idle checks in a row (5 failed checks = error); sheets focus their field during the tap (iOS keyboard);
+  `hyphens: auto` on big titles; Your Year month labels 11 px; no `:is()` (iOS 12 long-press on cards).
+  Tests: test_round14 1–8 all ok in WebKit (case 1 now checks that a short copy is refused AND that a stored short copy
+  carries on live; 4a checks the next copies were saved); test_round15 b, c, e, g, h, 0 ok.
 
 ## Roadmap (agreed with the owner; each needs a plan + go-ahead first)
 

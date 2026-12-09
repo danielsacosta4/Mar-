@@ -3395,7 +3395,7 @@ input[type=range]:hover::-moz-range-thumb {
     display: none;
   }
 }
-@media (max-width: 760px) {
+@media (max-width: 700px) {
   :root {
     --player-h: 60px;
   }
@@ -3902,7 +3902,7 @@ input[type=range]:hover::-moz-range-thumb {
   font-size: 12.5px;
   color: var(--ink-2);
 }
-@media (max-width: 760px) {
+@media (max-width: 700px) {
   .pl-row {
     grid-template-columns: 1fr;
   }
@@ -4298,7 +4298,7 @@ input[type=range]:hover::-moz-range-thumb {
   height: 36px;
   margin: -9px 0;
 }
-@media (max-width: 760px) {
+@media (max-width: 700px) {
   .q-long {
     display: none;
   }
@@ -4310,7 +4310,7 @@ input[type=range]:hover::-moz-range-thumb {
 .back-btn {
   display: none;
 }
-@media (max-width: 760px) {
+@media (max-width: 700px) {
   .back-btn {
     display: grid;
     place-items: center;
@@ -4473,6 +4473,104 @@ input[type=range]:hover::-moz-range-thumb {
 }
 .touch .atlas-out {
   height: 44px;
+}
+.track .t-title {
+  display: flex;
+  align-items: baseline;
+}
+.track .t-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.track .t-rating {
+  flex: none;
+}
+.sleeve-front h1.h-long,
+.detail h1.h-long,
+.profile h1.h-long {
+  font-size: max(40px, min(4.4vw, 80px));
+}
+.sleeve-front h1.h-xlong,
+.detail h1.h-xlong,
+.profile h1.h-xlong {
+  font-size: max(32px, min(3.4vw, 60px));
+  line-height: .9;
+}
+.sleeve-front h1,
+.detail h1,
+.profile h1,
+.np-title,
+.atlas-sel h3,
+.az-head {
+  -webkit-hyphens: auto;
+  hyphens: auto;
+}
+.atlas-sel .chip {
+  height: auto;
+  min-height: 36px;
+  max-width: 100%;
+  padding: 6px 12px;
+  overflow-wrap: anywhere;
+}
+.album-rate {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.offline-bar svg {
+  flex: none;
+}
+.login-adv summary {
+  padding: 11px 0;
+  margin-bottom: 0;
+}
+.touch .offline-bar {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+.touch .offline-bar a,
+.touch .offline-bar .ob-close {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  min-width: 44px;
+  justify-content: center;
+}
+.touch .offline-bar span {
+  padding: 8px 0;
+}
+.touch .np-artist {
+  padding: 12px 0;
+  margin: -4px 0 -12px;
+}
+.touch .np-times .np-quality {
+  padding: 13px 0;
+  margin-top: -13px;
+  margin-bottom: -13px;
+}
+.touch .az {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(26px, 1fr));
+}
+.touch .az a {
+  min-width: 0;
+  height: 40px;
+}
+@media (max-width: 700px) {
+  .sleeve-front h1.h-long,
+  .detail h1.h-long,
+  .profile h1.h-long {
+    font-size: 46px;
+  }
+  .sleeve-front h1.h-xlong,
+  .detail h1.h-xlong,
+  .profile h1.h-xlong {
+    font-size: 34px;
+  }
+  .vbar-l {
+    font-size: 11px;
+  }
 }
 
 /* ---- iOS 12 stand-ins (added by build/legacy.py) ---- */

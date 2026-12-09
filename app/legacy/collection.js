@@ -353,7 +353,7 @@ function contextMenuFor(target, x, y) {
     const s = Songs.get(el.dataset.song);
     if (!s) return false;
     songMenu(el, s);
-  } else if (el = target.closest('a[href^="#/album/"]:is(.card, .chart-row, .art, .top-result)')) {
+  } else if (el = target.closest('a.card[href^="#/album/"], a.chart-row[href^="#/album/"], a.art[href^="#/album/"], a.top-result[href^="#/album/"]')) {
     CardMenus.album(el, decodeURIComponent(el.getAttribute("href").split("/")[2]));
   } else if (el = target.closest('a.card[href^="#/artist/"]')) {
     CardMenus.artist(el, decodeURIComponent(el.getAttribute("href").split("/")[2]));
@@ -535,11 +535,21 @@ const Scan = {
         st = (await API.call("startScan")).scanStatus || st;
       }
       const t0 = Date.now();
-      while ((st == null ? void 0 : st.scanning) && Date.now() - t0 < 20 * MIN) {
-        set(st.count ? "Scanning\u2026 ".concat(Number(st.count).toLocaleString(), " songs") : "Scanning\u2026");
+      let idle = 0, fails = 0, last = st;
+      while (Date.now() - t0 < 20 * MIN && idle < 2 && fails < 5) {
+        if (last == null ? void 0 : last.scanning) set(last.count ? "Scanning\u2026 ".concat(Number(last.count).toLocaleString(), " songs") : "Scanning\u2026");
         await sleep(1500);
         st = await this.status();
+        if (!st) {
+          fails++;
+          continue;
+        }
+        fails = 0;
+        last = st;
+        idle = st.scanning ? 0 : idle + 1;
       }
+      if (fails >= 5) throw new Error("lost contact with Navidrome while it was scanning");
+      st = last;
       API.bust();
       Catalog.ensure().catch(() => {
       });

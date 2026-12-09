@@ -56,6 +56,9 @@ check "Navidrome is told the scheme Maré really uses to reach it (a proxy in fr
 check "server configuration changed -> one restart" '[[ $(grep -c "systemctl restart caddy" "$T/calls.log") == 1 ]]'
 check "status says updated" '[[ $(state) == updated ]]'
 
+check "the globe job is installed, but not switched on without a login" '[[ -x $R/usr/local/bin/mare-geo && -f $R/etc/systemd/system/mare-geo.timer ]] && grep -q "User=mare" "$R/etc/systemd/system/mare-geo.service" && ! grep -q "enable -q --now mare-geo.timer" "$T/calls.log" && python3 -c "import ast;ast.parse(open(\"$R/usr/local/bin/mare-geo\").read())"'
+check "the server configuration serves the globe file from outside the app folder" 'grep -A1 "handle /geo.json" "$R/etc/caddy/Caddyfile" | grep -q "root \* /var/lib/mare/geo"'
+
 echo "== 1. already up to date"
 before=$(find "$R/var/www/mare" -type f ! -name update.json | sort | xargs cat | md5sum)
 bash "$UPD"
@@ -68,6 +71,12 @@ check "app is 5.0.1" '[[ $(appv) == 5.0.1 && $(conf MARE_VERSION) == 5.0.1 ]]'
 check "status says updated" '[[ $(state) == updated ]]'
 check "no leftovers" '[[ ! -e $R/var/www/mare.old && ! -e $R/var/www/mare.new && ! -e $R/etc/caddy/Caddyfile.new ]]'
 check "same server configuration -> no restart (music not cut)" '[[ $(grep -c "systemctl restart caddy" "$T/calls.log") == 1 ]]'
+
+# A login saved by the host command, and lookups already made: an update keeps both and switches the job on.
+printf 'NAV_USER=demo\nNAV_TOKEN=abc\nNAV_SALT=def\n' > "$R/etc/mare-navidrome"; printf '{"v":1,"a":{"ar1":"PT"}}' > "$R/var/lib/mare/geo/geo.json"
+release 5.0.15; bash "$UPD" >/dev/null 2>&1
+check "an update keeps the login and the lookups, and switches the globe job on" '[[ $(appv) == 5.0.15 ]] && grep -q "NAV_TOKEN=abc" "$R/etc/mare-navidrome" && grep -q "\"ar1\":\"PT\"" "$R/var/lib/mare/geo/geo.json" && grep -q "enable -q --now mare-geo.timer" "$T/calls.log"'
+release 5.0.1; bash "$UPD" >/dev/null 2>&1   # back to the version the next steps expect
 
 echo "== 3. a damaged download (GitHub shows 5.0.2, the file is rubbish)"
 announce 5.0.2; head -c 2000 /dev/urandom > "$G/src.tgz"; bash "$UPD" >/dev/null 2>&1

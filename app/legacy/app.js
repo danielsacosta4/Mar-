@@ -1,5 +1,5 @@
 "use strict";
-window.MARE_VERSION = "1.8.5";
+window.MARE_VERSION = "1.9.1";
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const esc = (s) => String(s != null ? s : "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -270,21 +270,36 @@ const API = {
     return "".concat(this.base, "/rest/").concat(method, "?").concat(this.params(extra));
   },
   cache: /* @__PURE__ */ new Map(),
-  async call(method, extra = {}, { cache = 0 } = {}) {
+  // timeout (ms): give up when no answer arrives in time (a ping has 4 s: a server that doesn't answer counts as gone).
+  async call(method, extra = {}, { cache = 0, timeout = method === "ping" ? 4e3 : 0 } = {}) {
     const url = this.url(method, extra);
     const key = method + JSON.stringify(extra);
     if (cache) {
       const hit = this.cache.get(key);
       if (hit && Date.now() - hit.t < cache) return hit.v;
     }
-    let res;
+    let res, timer;
+    const ac = timeout && typeof AbortController === "function" ? new AbortController() : null;
+    if (ac) timer = setTimeout(() => ac.abort(), timeout);
     try {
-      res = await fetch(url, { headers: { Accept: "application/json" } });
+      res = await fetch(url, { headers: { Accept: "application/json" }, ...ac ? { signal: ac.signal } : {} });
     } catch {
+      clearTimeout(timer);
       throw new ApiError("Can't reach the server. Check your connection.", 0);
     }
-    if (!res.ok) throw new ApiError("Server returned ".concat(res.status, "."), res.status);
-    const json = await res.json();
+    if (!res.ok) {
+      clearTimeout(timer);
+      throw new ApiError("Server returned ".concat(res.status, "."), res.status);
+    }
+    let json;
+    try {
+      json = await res.json();
+    } catch (e) {
+      if (e && e.name === "AbortError") throw new ApiError("Can't reach the server. Check your connection.", 0);
+      throw e;
+    } finally {
+      clearTimeout(timer);
+    }
     const body = json["subsonic-response"];
     if (!body || body.status !== "ok") {
       const err = (body == null ? void 0 : body.error) || {};
@@ -308,7 +323,7 @@ const API = {
     this.user = user.trim();
     this.salt = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join("");
     this.token = md5(pass + this.salt);
-    await this.call("ping");
+    await this.call("ping", {}, { timeout: 3e4 });
     this.save();
   }
 };
@@ -454,7 +469,7 @@ function trackRows(songs, { art = false, album = true, numbers = "track", discs 
   const row = (s, i) => {
     const num = numbers === "track" ? s.track || i + 1 : i + 1;
     const lead = art ? '<img class="t-thumb" loading="lazy" src="'.concat(esc(API.cover(s.coverArt, 80)), '" alt="">') : '<span class="t-num" data-num="'.concat(num, '">').concat(num, "</span>");
-    return '<div class="track" data-act="play-row" data-list="'.concat(listId, '" data-i="').concat(i, '" data-song="').concat(esc(s.id), '">\n      ').concat(lead, '\n      <div class="t-main">\n        <div class="t-title">').concat(esc(s.title), '<span class="t-rating">').concat(s.userRating ? "\u2605".repeat(s.userRating) : "", '</span></div>\n        <div class="t-sub">').concat(s.artistId ? '<a href="#/artist/'.concat(esc(s.artistId), '" data-stop>').concat(esc(s.artist), "</a>") : esc(s.artist || "")).concat(s.playCount ? '<span class="t-plays"> \xB7 '.concat(plural(s.playCount, "play"), "</span>") : "", "</div>\n      </div>\n      ").concat(art && album ? '<a class="t-album" href="#/album/'.concat(esc(s.albumId), '" data-stop>').concat(esc(s.album || ""), "</a>") : "", '\n      <button class="t-heart').concat(s.starred ? " on" : "", '" data-act="star" data-id="').concat(esc(s.id), '" aria-label="Favorite">').concat(heartIcon(!!s.starred), '</button>\n      <span class="t-dur">').concat(fmtTime(s.duration), '</span>\n      <button class="t-more" data-act="menu-song" data-id="').concat(esc(s.id), '" data-list="').concat(listId, '" data-i="').concat(i, '" aria-label="More">').concat(icon("more"), "</button>\n    </div>");
+    return '<div class="track" data-act="play-row" data-list="'.concat(listId, '" data-i="').concat(i, '" data-song="').concat(esc(s.id), '">\n      ').concat(lead, '\n      <div class="t-main">\n        <div class="t-title"><span class="t-name">').concat(esc(s.title), '</span><span class="t-rating">').concat(s.userRating ? "\u2605".repeat(s.userRating) : "", '</span></div>\n        <div class="t-sub">').concat(s.artistId ? '<a href="#/artist/'.concat(esc(s.artistId), '" data-stop>').concat(esc(s.artist), "</a>") : esc(s.artist || "")).concat(s.playCount ? '<span class="t-plays"> \xB7 '.concat(plural(s.playCount, "play"), "</span>") : "", "</div>\n      </div>\n      ").concat(art && album ? '<a class="t-album" href="#/album/'.concat(esc(s.albumId), '" data-stop>').concat(esc(s.album || ""), "</a>") : "", '\n      <button class="t-heart').concat(s.starred ? " on" : "", '" data-act="star" data-id="').concat(esc(s.id), '" aria-label="Favorite">').concat(heartIcon(!!s.starred), '</button>\n      <span class="t-dur">').concat(fmtTime(s.duration), '</span>\n      <button class="t-more" data-act="menu-song" data-id="').concat(esc(s.id), '" data-list="').concat(listId, '" data-i="').concat(i, '" aria-label="More">').concat(icon("more"), "</button>\n    </div>");
   };
   const multiDisc = (discs || sides) && new Set(list.map((s) => s.discNumber || 1)).size > 1;
   if (sides) {
@@ -472,6 +487,10 @@ function trackRows(songs, { art = false, album = true, numbers = "track", discs 
   });
   return '<div class="tracks'.concat(art ? " with-art" : "").concat(art && !album ? " no-album" : "", '">').concat(html, "</div>");
 }
+const titleSize = (t) => {
+  const n = String(t || "").length;
+  return n > 48 ? ' class="h-xlong"' : n > 24 ? ' class="h-long"' : "";
+};
 function sideGroups(list, multiDisc) {
   const items = list.map((s, i) => ({ s, i }));
   if (multiDisc) {
@@ -594,28 +613,57 @@ const Player = {
   },
   // The server can't be reached: play this song's saved copy, else the next song that has one, else stop.
   offlineFallback(song) {
+    var _a, _b;
     const has = (s) => {
-      var _a, _b;
-      return !!((_b = (_a = window.Offline) == null ? void 0 : _a.localUrl) == null ? void 0 : _b.call(_a, s.id));
+      var _a2, _b2;
+      return !!((_b2 = (_a2 = window.Offline) == null ? void 0 : _a2.localUrl) == null ? void 0 : _b2.call(_a2, s.id));
     };
     const a = this.audio;
     if (has(song)) {
-      const p = this.pos();
+      const p2 = this.pos();
       this.note("offline: playing the saved copy");
-      this.reload(song, p >= 1 ? p : 0);
+      this.reload(song, p2 >= 1 ? p2 : 0);
       return;
     }
-    const i = this.queue.findIndex((s, k) => k > this.index && has(s));
-    if (i > 0) {
-      this.note("offline: jumping to the next saved song");
-      this.index = i;
-      this.load(true);
-      return;
-    }
+    const p = this.pos();
     this.ownPause = Date.now();
     a.pause();
-    this.note("offline, nothing saved to play");
-    toast("You're offline and the next songs aren't saved on this device.");
+    this.waitNet = { id: song.id, p, at: Date.now() };
+    this.note("offline: paused, carrying on when the connection is back");
+    toast("The connection dropped. The song carries on when it's back.");
+    clearTimeout(this._netJump);
+    this._netJump = setTimeout(() => {
+      var _a2, _b2;
+      const w = this.waitNet;
+      if (!w || ((_a2 = this.current()) == null ? void 0 : _a2.id) !== w.id || !this.audio.paused || !(((_b2 = window.Offline) == null ? void 0 : _b2.offline) || navigator.onLine === false)) return;
+      const i = this.queue.findIndex((s, k) => k > this.index && has(s));
+      if (i > 0) {
+        this.note("still offline after 30 s: playing the next saved song");
+        this.index = i;
+        this.load(true);
+      } else toast("You're offline and the next songs aren't saved on this device.");
+    }, 3e4);
+    (_b = (_a = window.Offline) == null ? void 0 : _a.hurry) == null ? void 0 : _b.call(_a);
+  },
+  // The server answers again: carry on with the song the connection took away (never after a pause the listener made:
+  // toggle(), load() and the lock-screen buttons forget waitNet).
+  netBack() {
+    var _a;
+    const w = this.waitNet;
+    this.waitNet = null;
+    clearTimeout(this._netJump);
+    if (!w || ((_a = this.current()) == null ? void 0 : _a.id) !== w.id || !this.audio.paused || Date.now() - w.at > 30 * MIN) return;
+    this.note("connection back, carrying on");
+    this.reload(this.current(), w.p);
+  },
+  // play() with a Playback log line when iOS (or the browser) refuses it, so a silent "nothing happened" leaves a trace.
+  start(el = this.audio) {
+    const p = el.play();
+    if (p && p.catch) p.catch((e) => {
+      if (!e || e.name === "AbortError" || el !== this.audio) return;
+      this.note("play refused: ".concat(e.name).concat(e.message ? " (".concat(String(e.message).slice(0, 80), ")") : "", " (").concat(document.hidden ? "locked" : "open", ")"));
+    });
+    return p;
   },
   // What the element is playing, for the Playback log (no token): quality, start point, how much has arrived.
   diag(el = this.audio) {
@@ -650,14 +698,12 @@ const Player = {
       const playing = !el.paused;
       this.setSrc(el, s);
       this.restore(el, s, t);
-      if (playing) el.play().catch(() => {
-      });
+      if (playing) this.start(el);
       this.onTime(true);
     } else if (this.transcodes(s)) {
       const playing = !el.paused;
       this.setSrc(el, s, t);
-      if (playing) el.play().catch(() => {
-      });
+      if (playing) this.start(el);
       this.onTime(true);
     } else if (el._offset) {
       const playing = !el.paused;
@@ -665,8 +711,7 @@ const Player = {
       el.addEventListener("loadedmetadata", () => {
         el.currentTime = t;
       }, { once: true });
-      if (playing) el.play().catch(() => {
-      });
+      if (playing) this.start(el);
     } else el.currentTime = t;
   },
   // Change streaming quality; the song that's playing switches straight away, at the same point.
@@ -687,13 +732,12 @@ const Player = {
       if (!a._offset && t > 0.5) a.addEventListener("loadedmetadata", () => {
         a.currentTime = t;
       }, { once: true });
-      if (playing) a.play().catch(() => {
-      });
+      if (playing) this.start(a);
     }
     this.sync();
   },
   init() {
-    var _a, _b;
+    var _a, _b, _c, _d;
     try {
       const t = new Audio();
       t.volume = 0.5;
@@ -710,7 +754,11 @@ const Player = {
     }
     document.addEventListener("visibilitychange", () => {
       var _a2;
-      if (document.hidden || !this.volLocked) return;
+      if (!this.volLocked) return;
+      if (document.hidden) {
+        if (this.audio.paused && this.sysPaused && Date.now() - (this.sysAt || 0) < 1500) this.interrupt();
+        return;
+      }
       if (this.resumeOnShow || this.interrupted && ((_a2 = navigator.audioSession) == null ? void 0 : _a2.state) !== "interrupted") {
         this.afterInterruption(true);
         return;
@@ -739,6 +787,10 @@ const Player = {
           this.sysPaused = false;
           this.refresh("resumed after headphones");
         }
+        if (this.interrupted && !this.audio.paused) {
+          this.interrupted = 0;
+          this.resumeOnShow = false;
+        }
       }));
       el.addEventListener("pause", mine(() => {
         var _a2;
@@ -747,8 +799,8 @@ const Player = {
         if (this.volLocked && !el.ended && Date.now() - (this.ownPause || 0) > 800) {
           this.sysPaused = true;
           this.sysAt = Date.now();
-          this.note("paused by headphones or system");
-          if (((_a2 = navigator.audioSession) == null ? void 0 : _a2.state) === "interrupted") this.interrupt();
+          this.note("paused by headphones or system (".concat(document.hidden ? "locked" : "open", ")"));
+          if (((_a2 = navigator.audioSession) == null ? void 0 : _a2.state) === "interrupted" || document.hidden) this.interrupt();
         }
       }));
       el.addEventListener("playing", mine(() => this.onPlaying()));
@@ -759,7 +811,7 @@ const Player = {
       el.addEventListener("durationchange", mine(() => this.onTime(true)));
       el.addEventListener("ended", mine(() => this.onEnded()));
       el.addEventListener("error", (e) => {
-        var _a2, _b2, _c;
+        var _a2, _b2, _c2;
         if (el !== this.audio) {
           this.preId = null;
           return;
@@ -768,7 +820,7 @@ const Player = {
         const code = ((_a2 = el.error) == null ? void 0 : _a2.code) || "", song = el._song;
         this.note("error ".concat(code, " (").concat(this.diag(el), ")"));
         if (el._local && (el.getAttribute("src") || "").startsWith("/ahead/") && navigator.onLine !== false && !((_b2 = window.Offline) == null ? void 0 : _b2.offline)) {
-          (_c = window.Ahead) == null ? void 0 : _c.forget(song.id);
+          (_c2 = window.Ahead) == null ? void 0 : _c2.forget(song.id);
           this.note("saved copy unreadable, streaming instead");
           return this.reload(song, this.pos());
         }
@@ -778,7 +830,7 @@ const Player = {
           if (el !== this.audio || el._song !== song) return;
           const offline = ((_a3 = window.Offline) == null ? void 0 : _a3.offline) || navigator.onLine === false;
           if (offline) return this.offlineFallback(song);
-          if (this.resume("error ".concat(code, ", resuming"))) return;
+          if (this.resume("error ".concat(code, ", resuming"), true)) return;
           this.failed = (Date.now() - (this.failedAt || 0) < 6e4 ? this.failed || 0 : 0) + 1;
           this.failedAt = Date.now();
           if (this.failed >= 3) {
@@ -789,7 +841,8 @@ const Player = {
             return;
           }
           toast("This track can't be played. Skipping.");
-          setTimeout(() => this.next(true, "skipped after error"), 800);
+          if (document.hidden) this.next(true, "skipped after error");
+          else setTimeout(() => this.next(true, "skipped after error"), 800);
         });
       });
     });
@@ -811,6 +864,7 @@ const Player = {
         }, { once: true });
       }
     }
+    (_d = (_c = window.Radio) == null ? void 0 : _c.restore) == null ? void 0 : _d.call(_c);
     window.addEventListener("pagehide", () => this.persist());
     setInterval(() => {
       if (!this.audio.paused) this.persist();
@@ -826,9 +880,10 @@ const Player = {
     const sig = "".concat(this.index, ":").concat(this.shuffle, ":").concat(this.repeat, ":").concat(this.vol, ":").concat(this.queue.map((x) => x.id).join());
     if (sig === this.savedSig) return;
     this.savedSig = sig;
+    const from = Math.max(0, Math.min(this.index - 100, this.queue.length - 1e3));
     store.set("player", {
-      queue: this.queue.slice(0, 1e3),
-      index: this.index,
+      queue: this.queue.slice(from, from + 1e3),
+      index: this.index - from,
       order: this.order ? this.order.slice(0, 1e3) : null,
       shuffle: this.shuffle,
       repeat: this.repeat,
@@ -919,6 +974,9 @@ const Player = {
     clearTimeout(this.gapTimer);
     this.gapTimer = null;
     this.resetTrackState();
+    this.waitNet = null;
+    clearTimeout(this._netJump);
+    this.waitRadio = false;
     const a = this.audio;
     if (!this.volLocked && this.preId === s.id && this.spare.getAttribute("src")) {
       a.pause();
@@ -931,8 +989,7 @@ const Player = {
     this.preId = null;
     this.audio._fade = 1;
     this.applyVolume();
-    if (autoplay) this.audio.play().catch(() => {
-    });
+    if (autoplay) this.start();
     this.sync();
     this.persist();
     (_a = window.Radio) == null ? void 0 : _a.maybeRefill();
@@ -1022,8 +1079,7 @@ const Player = {
       old._song = null;
     }
     this.applyVolume();
-    a.play().catch(() => {
-    });
+    this.start(a);
     this.sync();
     this.persist();
     (_a = window.Radio) == null ? void 0 : _a.maybeRefill();
@@ -1032,10 +1088,12 @@ const Player = {
     if (!this.current()) return;
     this.interrupted = 0;
     this.resumeOnShow = false;
+    this.waitNet = null;
+    clearTimeout(this._netJump);
+    this.waitRadio = false;
     if (this.audio.paused) {
       this.sysPaused = false;
-      this.audio.play().catch(() => {
-      });
+      this.start();
     } else {
       this.ownPause = Date.now();
       this.stopFade();
@@ -1076,14 +1134,14 @@ const Player = {
   },
   // Reload the playing song at the same point and keep playing (reconnects iOS audio after a headphone resume).
   refresh(why, tries = 0) {
+    var _a;
     const s = this.current(), a = this.audio;
     if (!s) return;
-    const p = this.pos(), where = "".concat(document.hidden ? "locked" : "open").concat(navigator.audioSession ? ", sound " + navigator.audioSession.state : "");
+    const p = this.pos(), st = (_a = navigator.audioSession) == null ? void 0 : _a.state, where = "".concat(document.hidden ? "locked" : "open").concat(st ? ", sound " + st : "");
     this.ownPause = Date.now();
     if (tries === 0 && Date.now() - (this.lastReload || 0) < 1e4) {
       this.note("".concat(why, " (").concat(where, "): just reloaded, play only"));
-      a.play().catch(() => {
-      });
+      this.start(a);
       return;
     }
     this.lastReload = Date.now();
@@ -1099,8 +1157,8 @@ const Player = {
       this.note("no sound after resume (".concat(stuck ? "not moving" : "sound " + navigator.audioSession.state, "), pause + play"));
       this.ownPause = Date.now();
       a.pause();
-      setTimeout(() => a.play().catch(() => {
-      }), 300);
+      if (document.hidden) this.start(a);
+      else setTimeout(() => this.start(a), 300);
     }, 3e3);
   },
   // Load the song again at the same point (also used after a dropped stream).
@@ -1108,8 +1166,7 @@ const Player = {
     const a = this.audio;
     this.setSrc(a, s, p);
     if (!a._offset && p > 0.5) this.restore(a, s, p);
-    a.play().catch(() => {
-    });
+    this.start(a);
   },
   // iOS ignores a position set too early: set it again on each step of loading until it sticks.
   restore(a, s, p) {
@@ -1143,11 +1200,16 @@ const Player = {
     return !!st && st !== "active";
   },
   next(auto = false, why) {
+    var _a;
     if (!this.queue.length) return;
     this.note(why || (auto ? "ended" : "next tapped"));
     if (this.index < this.queue.length - 1) {
       this.index++;
       this.load(true);
+    } else if (auto && this.repeat !== "all" && ((_a = window.Radio) == null ? void 0 : _a.state)) {
+      this.waitRadio = true;
+      this.note("end of the queue, waiting for the radio to add songs");
+      window.Radio.maybeRefill();
     } else if (this.repeat === "all" || !auto) {
       this.index = 0;
       this.load(this.repeat === "all" || !auto);
@@ -1209,6 +1271,12 @@ const Player = {
     if (this.order) this.order.push(...songs);
     this.sync();
     this.persist();
+    if (this.waitRadio && songs.length && this.audio.ended) {
+      this.waitRadio = false;
+      this.note("the radio added songs, carrying on");
+      this.index++;
+      this.load(true);
+    }
   },
   removeAt(i) {
     if (i === this.index) return;
@@ -1345,11 +1413,14 @@ const Player = {
   },
   // Reload the playing song at the point it stopped, when that was mid-song (a dropped or cut-short stream).
   // Up to 3 times per song, and only if it got further than last time; returns false when it gave up.
-  resume(why) {
+  // again: the server has just answered, so one more try is allowed even without progress (once per song).
+  resume(why, again) {
     var _a;
     const s = this.current(), p = this.pos(), d = (s == null ? void 0 : s.duration) || 0, cut = ((_a = this.cut) == null ? void 0 : _a.id) === (s == null ? void 0 : s.id) ? this.cut : this.cut = { id: s == null ? void 0 : s.id, n: 0, p: -9 };
-    if (!(s && d > 20 && p >= 1 && p < d - 3 && cut.n < 3 && p > cut.p + 1)) return false;
-    cut.n++;
+    if (!(s && d > 20 && p >= 1 && p < d - 3)) return false;
+    if (cut.n < 3 && p > cut.p + 1) cut.n++;
+    else if (again && !cut.again) cut.again = true;
+    else return false;
     cut.p = p;
     this.note(why);
     const a = this.audio;
@@ -1357,6 +1428,14 @@ const Player = {
     return true;
   },
   onEnded() {
+    var _a, _b;
+    const a = this.audio, s = this.current(), p = this.pos();
+    if (s && a._local && (a.getAttribute("src") || "").startsWith("/ahead/") && s.duration > 20 && p < s.duration - 3 && !((_a = window.Offline) == null ? void 0 : _a.offline) && navigator.onLine !== false) {
+      (_b = window.Ahead) == null ? void 0 : _b.forget(s.id, true);
+      this.note("saved copy ended early at ".concat(Math.round(p), " s, carrying on live"));
+      this.reload(s, p);
+      return;
+    }
     if (this.repeat !== "one" && this.resume("cut off early, resuming (".concat(this.diag(), ")"))) return;
     this.finishScrobble();
     if (this.repeat === "one") {
@@ -1377,10 +1456,11 @@ const Player = {
         if (this.volLocked) this.note("lock screen / headphones: play (".concat(document.hidden ? "locked" : "open", ")"));
         this.interrupted = 0;
         this.resumeOnShow = false;
+        this.waitNet = null;
         if (this.sysPaused && this.volLocked) {
           this.sysPaused = false;
           this.refresh("resumed after headphones");
-        } else this.audio.play();
+        } else this.start();
       },
       // Locked iPhone: taking an earbud out arrives here (not as a plain pause), so treat it like the headphone pause
       // and reconnect the sound on the next play. A lock-screen pause tap gets the same harmless reload.
@@ -1388,9 +1468,10 @@ const Player = {
         this.ownPause = Date.now();
         this.stopFade();
         this.audio.pause();
+        this.waitNet = null;
         if (this.volLocked) {
           this.sysPaused = true;
-          this.sysAt = Date.now();
+          this.sysAt = 0;
           this.note("paused from lock screen or headphones (".concat(document.hidden ? "locked" : "open", ")"));
         }
       },
@@ -1677,7 +1758,7 @@ View.album = async (main, params, id) => {
   const genre = a.genre || ((_a = songs.find((s) => s.genre)) == null ? void 0 : _a.genre);
   const plays = songs.reduce((t, s) => t + (s.playCount || 0), 0);
   const meta = [a.year, genre, plays && "played ".concat(plural(plays, "time"))].filter(Boolean).join(" \xB7 ");
-  main.innerHTML = '<article class="sleeve">\n      <header class="sleeve-front">\n        <div class="art">'.concat(artImg(a.coverArt, 600, a.name), '</div>\n        <div>\n          <div class="detail-kicker">').concat(a.isCompilation ? "Compilation" : "Album", "</div>\n          <h1>").concat(esc(a.name), "</h1>\n          ").concat(a.artistId ? '<a class="detail-artist" href="#/artist/'.concat(esc(a.artistId), '">').concat(esc(a.artist), "</a>") : '<div class="detail-artist">'.concat(esc(a.artist || ""), "</div>"), '\n          <div class="detail-meta">').concat(esc(meta), "</div>\n          ").concat(typeof Rating !== "undefined" ? '<div class="album-rate"><span class="label">Your rating</span>'.concat(Rating.stars(a.userRating || 0, 'data-kind="album" data-id="'.concat(esc(a.id), '"')), "</div>") : "", '\n        </div>\n      </header>\n      <div class="sleeve-back">\n        <div class="detail-actions">\n          <button class="btn btn-primary" data-act="play-album" data-id="').concat(esc(a.id), '">').concat(icon("play"), 'Play</button>\n          <button class="btn" data-act="shuffle-album" data-id="').concat(esc(a.id), '">').concat(icon("shuffle"), 'Shuffle</button>\n          <button class="btn btn-fav').concat(starred ? " on" : "", '" data-act="star-album" data-id="').concat(esc(a.id), '">').concat(heartIcon(starred)).concat(starred ? "Favorited" : "Favorite", '</button>\n          <button class="btn btn-more" data-act="menu-album" data-id="').concat(esc(a.id), '" aria-label="More">').concat(icon("more"), "</button>\n        </div>\n        ").concat(trackRows(songs, { sides: true }), '\n        <p class="album-foot">').concat(plural(songs.length, "song"), ", ").concat(fmtLong(total)).concat(a.playCount ? " \xB7 you've played it ".concat(plural(a.playCount, "time")) : "").concat(a.played ? ", last on ".concat(esc(new Date(a.played).toLocaleDateString(void 0, { day: "numeric", month: "long", year: "numeric" }))) : "", '</p>\n        <div class="liner" id="liner">').concat(creditsHtml(a, songs)).concat(typeof specSheet === "function" ? specSheet(songs) : "", '</div>\n      </div>\n    </article>\n    <div id="album-more"></div>');
+  main.innerHTML = '<article class="sleeve">\n      <header class="sleeve-front">\n        <div class="art">'.concat(artImg(a.coverArt, 600, a.name), '</div>\n        <div>\n          <div class="detail-kicker">').concat(a.isCompilation ? "Compilation" : "Album", "</div>\n          <h1").concat(titleSize(a.name), ">").concat(esc(a.name), "</h1>\n          ").concat(a.artistId ? '<a class="detail-artist" href="#/artist/'.concat(esc(a.artistId), '">').concat(esc(a.artist), "</a>") : '<div class="detail-artist">'.concat(esc(a.artist || ""), "</div>"), '\n          <div class="detail-meta">').concat(esc(meta), "</div>\n          ").concat(typeof Rating !== "undefined" ? '<div class="album-rate"><span class="label">Your rating</span>'.concat(Rating.stars(a.userRating || 0, 'data-kind="album" data-id="'.concat(esc(a.id), '"')), "</div>") : "", '\n        </div>\n      </header>\n      <div class="sleeve-back">\n        <div class="detail-actions">\n          <button class="btn btn-primary" data-act="play-album" data-id="').concat(esc(a.id), '">').concat(icon("play"), 'Play</button>\n          <button class="btn" data-act="shuffle-album" data-id="').concat(esc(a.id), '">').concat(icon("shuffle"), 'Shuffle</button>\n          <button class="btn btn-fav').concat(starred ? " on" : "", '" data-act="star-album" data-id="').concat(esc(a.id), '">').concat(heartIcon(starred)).concat(starred ? "Favorited" : "Favorite", '</button>\n          <button class="btn btn-more" data-act="menu-album" data-id="').concat(esc(a.id), '" aria-label="More">').concat(icon("more"), "</button>\n        </div>\n        ").concat(trackRows(songs, { sides: true }), '\n        <p class="album-foot">').concat(plural(songs.length, "song"), ", ").concat(fmtLong(total)).concat(a.playCount ? " \xB7 you've played it ".concat(plural(a.playCount, "time")) : "").concat(a.played ? ", last on ".concat(esc(new Date(a.played).toLocaleDateString(void 0, { day: "numeric", month: "long", year: "numeric" }))) : "", '</p>\n        <div class="liner" id="liner">').concat(creditsHtml(a, songs)).concat(typeof specSheet === "function" ? specSheet(songs) : "", '</div>\n      </div>\n    </article>\n    <div id="album-more"></div>');
   if (UI.vt) $(".sleeve-front .art", main).style.viewTransitionName = "cover";
   applyTint($(".sleeve-front", main), API.cover(a.coverArt, 300));
   markPlaying();
@@ -1778,7 +1859,7 @@ View.artist = async (main, params, id) => {
     const rest = list.filter((x) => !used.has(x));
     if (rest.length) disco += section(disco ? "Other releases" : "Discography", grid(rest, discCard));
   } else disco = section("Discography", grid(list, discCard));
-  main.innerHTML = '<header class="profile">\n      <div class="profile-text">\n        <div class="detail-kicker">Artist \xB7 '.concat(plural(list.length, "album"), "</div>\n        <h1>").concat(esc(a.name), '</h1>\n        <div class="profile-acts">\n          <button class="hero-play" data-act="play-artist" data-id="').concat(esc(a.id), '" aria-label="Play ').concat(esc(a.name), ', shuffled">').concat(icon("play"), 'Play</button>\n          <button class="hero-radio" data-act="radio-artist" data-id="').concat(esc(a.id), '">').concat(icon("radio"), 'Radio</button>\n        </div>\n      </div>\n      <div class="profile-photo">').concat(heroSrc ? '<img src="'.concat(esc(heroSrc), '" alt="">') : "", '</div>\n    </header>\n    <div class="profile-cols"><div id="artist-bio"></div><div id="artist-top"></div></div>\n    ').concat(disco, '\n    <div id="artist-similar"></div>');
+  main.innerHTML = '<header class="profile">\n      <div class="profile-text">\n        <div class="detail-kicker">Artist \xB7 '.concat(plural(list.length, "album"), "</div>\n        <h1").concat(titleSize(a.name), ">").concat(esc(a.name), '</h1>\n        <div class="profile-acts">\n          <button class="hero-play" data-act="play-artist" data-id="').concat(esc(a.id), '" aria-label="Play ').concat(esc(a.name), ', shuffled">').concat(icon("play"), 'Play</button>\n          <button class="hero-radio" data-act="radio-artist" data-id="').concat(esc(a.id), '">').concat(icon("radio"), 'Radio</button>\n        </div>\n      </div>\n      <div class="profile-photo">').concat(heroSrc ? '<img src="'.concat(esc(heroSrc), '" alt="">') : "", '</div>\n    </header>\n    <div class="profile-cols"><div id="artist-bio"></div><div id="artist-top"></div></div>\n    ').concat(disco, '\n    <div id="artist-similar"></div>');
   applyTint($(".profile", main), API.cover(a.coverArt || ((_a = list[0]) == null ? void 0 : _a.coverArt), 300));
   API.call("getTopSongs", { artist: a.name, count: 10 }, { cache: 30 * MIN }).then((t) => {
     var _a2;
@@ -1838,7 +1919,7 @@ View.playlist = async (main, params, id) => {
   if (UI.route.id !== id) return;
   const p = r.playlist;
   const songs = p.entry || [];
-  main.innerHTML = '<header class="detail">\n      <div class="art">'.concat(artImg(p.coverArt, 600, p.name), '</div>\n      <div>\n        <div class="detail-kicker">Playlist</div>\n        <h1>').concat(esc(p.name), '</h1>\n        <div class="detail-meta">').concat(esc(p.comment || "")).concat(p.comment ? " \xB7 " : "").concat(plural(songs.length, "song"), ", ").concat(fmtLong(p.duration), '</div>\n        <div class="detail-actions">\n          <button class="btn btn-primary" data-act="play-playlist" data-id="').concat(esc(p.id), '">').concat(icon("play"), 'Play</button>\n          <button class="btn" data-act="shuffle-playlist" data-id="').concat(esc(p.id), '">').concat(icon("shuffle"), "Shuffle</button>\n        </div>\n      </div>\n    </header>\n    ").concat(songs.length ? trackRows(songs, { art: true, numbers: "index" }) : '<div class="empty"><h3>This playlist is empty</h3></div>');
+  main.innerHTML = '<header class="detail">\n      <div class="art">'.concat(artImg(p.coverArt, 600, p.name), '</div>\n      <div>\n        <div class="detail-kicker">Playlist</div>\n        <h1').concat(titleSize(p.name), ">").concat(esc(p.name), '</h1>\n        <div class="detail-meta">').concat(esc(p.comment || "")).concat(p.comment ? " \xB7 " : "").concat(plural(songs.length, "song"), ", ").concat(fmtLong(p.duration), '</div>\n        <div class="detail-actions">\n          <button class="btn btn-primary" data-act="play-playlist" data-id="').concat(esc(p.id), '">').concat(icon("play"), 'Play</button>\n          <button class="btn" data-act="shuffle-playlist" data-id="').concat(esc(p.id), '">').concat(icon("shuffle"), "Shuffle</button>\n        </div>\n      </div>\n    </header>\n    ").concat(songs.length ? trackRows(songs, { art: true, numbers: "index" }) : '<div class="empty"><h3>This playlist is empty</h3></div>');
   applyTint($(".detail", main), API.cover(p.coverArt, 300));
   markPlaying();
 };
@@ -1995,6 +2076,7 @@ const UI = {
     try {
       await p;
       this.backButton(r, main, true);
+      this.restoreScroll();
     } catch (e) {
       if (e.code === 40 || e.code === 41) {
         this.logout();
@@ -2006,6 +2088,20 @@ const UI = {
   // Phone: a back arrow on every page that isn't one of the three tabs. Pages that open with a colour header to the
   // top edge (album, artist, playlist) carry it on that header; the others make room for it above their title.
   trail: [location.hash],
+  scrolls: {},
+  backTo: 0,
+  // Going back: scroll to where the page was. Long lists draw (and load more) in steps, so keep trying for a moment.
+  restoreScroll() {
+    const y = this.backTo, m = $("#main"), t0 = Date.now(), h = location.hash;
+    this.backTo = 0;
+    if (!y) return;
+    const step = () => {
+      if (location.hash !== h) return;
+      m.scrollTop = y;
+      if (Math.abs(m.scrollTop - y) > 4 && Date.now() - t0 < 3e3) setTimeout(step, 100);
+    };
+    step();
+  },
   backButton(r, main, drawn) {
     const b = $(".back-btn"), app = $(".app");
     if (!b || !app) return;
@@ -2236,9 +2332,16 @@ const actions = {
   "open-queue": () => UI.openNP("queue"),
   "close-np": () => UI.closeNP(),
   // Phone: the arrow at the top left. Back through the pages opened in this visit; with none, up to the Library.
+  // After a page was opened from Now Playing, Now Playing's own history step is still there (same address, nothing to
+  // see): step over it, so one tap goes back.
   back: () => {
-    if (UI.trail.length > 1) history.back();
-    else location.hash = "#/library";
+    var _a;
+    if (UI.trail.length <= 1) {
+      location.hash = "#/library";
+      return;
+    }
+    if (((_a = history.state) == null ? void 0 : _a.np) && $("#np").hidden) history.go(-2);
+    else history.back();
   },
   "np-view": (el) => UI.setNPView(el.dataset.view),
   jump: (el) => Player.jump(+el.dataset.i),
@@ -2348,8 +2451,12 @@ window.addEventListener("hashchange", () => {
     $("#np").hidden = true;
   }
   const t = UI.trail, h = location.hash;
-  if (t.length > 1 && t[t.length - 2] === h) t.pop();
+  UI.scrolls[t[t.length - 1]] = $("#main").scrollTop;
+  const back = t.length > 1 && t[t.length - 2] === h;
+  if (back) t.pop();
   else if (t[t.length - 1] !== h) t.push(h);
+  UI.backTo = back ? UI.scrolls[h] || 0 : 0;
+  UI.navs = (UI.navs || 0) + 1;
   UI.render();
 });
 window.addEventListener("popstate", (e) => {
@@ -2366,7 +2473,7 @@ $("#main").addEventListener("scroll", () => {
   const np = $("#np");
   let y0 = null, dy = 0;
   np.addEventListener("touchstart", (e) => {
-    if (e.target.closest("input, .np-queue")) {
+    if (e.target.closest("input, .np-queue, .np-lyrics")) {
       y0 = null;
       return;
     }
@@ -2463,13 +2570,19 @@ function start() {
     showLogin();
     return;
   }
-  try {
-    await API.call("ping");
-    start();
-  } catch (e) {
-    if (e.code === 40 || e.code === 41) {
-      API.clear();
-      showLogin("Your session expired. Sign in again.");
-    } else start();
+  const ping = API.call("ping");
+  const early = await Promise.race([ping.then(() => "ok", (e) => e), new Promise((r) => setTimeout(() => r("slow"), 1200))]);
+  const expired = (e) => e && (e.code === 40 || e.code === 41);
+  if (expired(early)) {
+    API.clear();
+    showLogin("Your session expired. Sign in again.");
+    return;
   }
+  start();
+  if (early === "slow") ping.catch((e) => {
+    if (expired(e)) {
+      API.clear();
+      location.reload();
+    }
+  });
 })();

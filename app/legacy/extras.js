@@ -50,7 +50,15 @@ const Sheet = {
         }
         done(v);
       };
-      setTimeout(() => (input ? f.v : $('button[type="submit"]', f)).focus(), 30);
+      const first = input ? f.v : $('button[type="submit"]', f);
+      try {
+        first.focus({ preventScroll: true });
+      } catch {
+        first.focus();
+      }
+      setTimeout(() => {
+        if (document.activeElement !== first) first.focus();
+      }, 30);
       wrap._form = f;
     });
   }
@@ -101,6 +109,23 @@ const Quality = {
       el.title = conv ? "Converted to ".concat(specName(cspec), " kbps from the original (").concat(q.detail, "). Click to change.") : "".concat(q.detail, ". Click to change the streaming quality.");
     });
   },
+  // Phone playback quality (iPhone / iPad), from the player's label or Settings. The copies were made at the old quality:
+  // the playing song moves to the live stream at the same point FIRST, then the copies go (a copy pulled away while an
+  // iPhone is still reading it piece by piece is heard as a stumble or a stop).
+  async setPhone(k) {
+    const now = Prefs.get("phoneQuality") || "opus128";
+    if (k === now) return;
+    const a = Player.audio, cur = Player.current(), onCopy = !!cur && a._local && !Offline.hasSong(cur.id);
+    Prefs.set("phoneQuality", k);
+    const gone = Ahead.clear();
+    if (k === "original") Player.setQuality("original");
+    else if (onCopy) Player.setQuality(Prefs.get("quality"));
+    await gone;
+    store.set("aheadTag", Ahead.tag());
+    Ahead.run();
+    toast(k === "original" ? "Streaming the original files live" : "Songs are saved on the phone as ".concat(specName(qualitySpec(k)), " kbps"));
+    Quality.sync(Player.current());
+  },
   // Quick picker; changing it applies to the song that's playing straight away.
   pick(anchor) {
     const s = Player.current();
@@ -112,18 +137,7 @@ const Quality = {
         ["original", "Original, streamed live".concat(s ? " (".concat(fileLabel(s), ")") : "")]
       ];
       const ticked = list.some(([k]) => k === now) ? now : "opus128";
-      Menu.open(anchor, list.map(([k, l]) => ({ key: "pq-" + k, label: "".concat(k === ticked ? "\u2713 " : "\u2003 ").concat(l), run: async () => {
-        if (k === now) return;
-        Prefs.set("phoneQuality", k);
-        const a = Player.audio, cur2 = Player.current(), onCopy = !!cur2 && a._local && !Offline.hasSong(cur2.id);
-        await Ahead.clear();
-        store.set("aheadTag", Ahead.tag());
-        if (k === "original") Player.setQuality("original");
-        else if (onCopy) Player.setQuality(Prefs.get("quality"));
-        Ahead.run();
-        toast(k === "original" ? "Streaming the original files live" : "Songs are saved on the phone as ".concat(specName(qualitySpec(k)), " kbps"));
-        Quality.sync(Player.current());
-      } })));
+      Menu.open(anchor, list.map(([k, l]) => ({ key: "pq-" + k, label: "".concat(k === ticked ? "\u2713 " : "\u2003 ").concat(l), run: () => this.setPhone(k) })));
       return;
     }
     const cur = Prefs.get("quality");
@@ -499,11 +513,19 @@ const Offline = {
     }
     clearInterval(this._retry);
     if (v) this._retry = setInterval(() => API.call("ping").catch(() => {
-    }), 15e3);
+    }), Player.waitNet ? 5e3 : 15e3);
     if (!v) {
       bar == null ? void 0 : bar.remove();
       Player.flushScrobbles();
+      Player.netBack();
     }
+  },
+  // A song is waiting for the connection: check every 5 s instead of 15, so it carries on soon after it's back.
+  hurry() {
+    if (!this.offline) return;
+    clearInterval(this._retry);
+    this._retry = setInterval(() => API.call("ping").catch(() => {
+    }), 5e3);
   }
 };
 View.downloads = async (main) => {
@@ -550,12 +572,19 @@ document.addEventListener("visibilitychange", () => {
 (() => {
   const render = UI.render.bind(UI);
   UI.render = async function() {
+    var _a, _b;
     const r = this.parse();
     if (Offline.offline && !["downloads", "settings"].includes(r.name)) {
       this.route = r;
       const main = $("#main");
       const key = r.name === "album" ? "album:".concat(r.id) : r.name === "playlist" ? "playlist:".concat(r.id) : null;
-      if (key && offlineItemView(main, key)) return;
+      if (key) {
+        main.scrollTop = 0;
+        if (offlineItemView(main, key)) {
+          (_a = this.backButton) == null ? void 0 : _a.call(this, r, main, true);
+          return;
+        }
+      }
       if (Offline.count()) {
         location.hash = "#/downloads";
         return;
@@ -565,8 +594,10 @@ document.addEventListener("visibilitychange", () => {
     await render();
     if (!wasOffline && Offline.offline && $('#main > .empty [data-act="reload"]')) return UI.render();
     const more = $("#more");
+    (_b = UI._io) == null ? void 0 : _b.disconnect();
+    UI._io = null;
     if (more && "IntersectionObserver" in window) {
-      const io = new IntersectionObserver((es) => {
+      const io = UI._io = new IntersectionObserver((es) => {
         if (es[0].isIntersecting && !more.hidden && !more.disabled) more.click();
       }, { root: $("#main"), rootMargin: "800px" });
       io.observe(more);
@@ -711,8 +742,9 @@ songMenu = function(anchor, s) {
     if (!box) return;
     const cf = Prefs.get("crossfade");
     const locked = Player.volLocked;
-    box.insertAdjacentHTML("afterbegin", '\n      <h2 class="set-group">Playback</h2>\n      '.concat(locked ? '<div class="set-row"><div><h3>Crossfade and volume levelling</h3><p>Not on iPhone and iPad: web apps can\'t change the volume there. Songs always play without gaps, and the side buttons set the volume.</p></div></div>' : '\n      <div class="set-row"><div><h3>Crossfade</h3><p>Blend the end of one song into the next. Songs always play without gaps.</p></div>\n        <div class="set-actions set-range"><input type="range" min="0" max="12" step="1" value="'.concat(cf, '" data-pref="crossfade" aria-label="Crossfade seconds"><output>').concat(cf ? cf + " s" : "Off", '</output></div></div>\n      <div class="set-row"><div><h3>Keep albums gapless</h3><p>Don\'t crossfade between songs from the same album, so live albums and mixes flow as intended.</p></div>\n        <label class="switch"><input type="checkbox" data-pref="smartFade" ').concat(Prefs.get("smartFade") ? "checked" : "", '><span></span></label></div>\n      <div class="set-row"><div><h3>Volume levelling</h3><p>Evens out loud and quiet songs using ReplayGain tags. Automatic uses album levels when you play an album and song levels otherwise.</p></div>\n        <div class="set-actions"><select class="select" data-pref="rg">').concat([["auto", "Automatic"], ["track", "Song"], ["album", "Album"], ["off", "Off"]].map(([v, l]) => '<option value="'.concat(v, '"').concat(Prefs.get("rg") === v ? " selected" : "", ">").concat(l, "</option>")).join(""), "</select></div></div>"), '\n      <div class="set-row"><div><h3>Streaming quality</h3><p>Original plays your files as they are (lossless and hi-res stay intact). The others are converted by Navidrome to save data on mobile: Opus sounds as good as MP3 at about half the size and keeps albums gapless').concat(CAN_OPUS ? "" : " (this device can't play Opus, so it gets MP3 instead)", '.</p></div>\n        <div class="set-actions"><select class="select" data-pref="quality">').concat([["original", "Original"], ["opus128", "Opus 128"], ["opus96", "Opus 96"], ["high", "MP3 320"], ["normal", "MP3 192"], ["low", "MP3 128"]].map(([v, l]) => '<option value="'.concat(v, '"').concat(Prefs.get("quality") === v ? " selected" : "", ">").concat(l, "</option>")).join(""), '</select></div></div>\n      <div class="set-row"><div><h3>Download quality</h3><p>Original keeps lossless files (large: an album can be 1\u20132 GB in hi-res). Opus 128 is about half the size of MP3 320 at the same sound quality.</p></div>\n        <div class="set-actions"><select class="select" data-pref="dlQuality">').concat([["opus128", "Opus 128"], ["high", "MP3 320"], ["original", "Original"]].map(([v, l]) => '<option value="'.concat(v, '"').concat(Prefs.get("dlQuality") === v ? " selected" : "", ">").concat(l, "</option>")).join(""), '</select></div></div>\n      <div class="set-row"><div><h3>Save the next songs ahead</h3><p>').concat(!Offline.supported ? "Needs the secure (HTTPS) address, like downloads." : locked ? "On iPhone and iPad, Mar\xE9 saves the playing song and the next 3 on this device and plays them from there, so a weak connection can't stop a song and the next one starts without loading. The last 12 are kept. Turn this off to stream every song live." : "While a song plays, the next 3 are saved on this device one at a time, so the music keeps going if the connection drops. They are saved at your download quality and only played when the connection is gone; the last 10 are kept.", '</p></div>\n        <label class="switch"><input type="checkbox" data-pref="ahead" ').concat(Ahead.on() ? "checked" : "", " ").concat(Offline.supported ? "" : "disabled", "><span></span></label></div>\n      ").concat(locked && Offline.supported ? '<div class="set-row"><div><h3>Phone playback quality</h3><p>The quality of those saved songs. Opus 128 sounds the same as your files through the phone\'s speaker or Bluetooth earbuds and is 4\u20138 MB a song. Original streams your files live as before (large, and nothing is saved to play from).</p></div>\n        <div class="set-actions"><select class="select" data-pref="phoneQuality">'.concat([["opus128", CAN_OPUS ? "Opus 128" : "MP3 320 (no Opus here)"], ["high", "MP3 320"], ["original", "Original (live)"]].map(([v, l]) => '<option value="'.concat(v, '"').concat((Prefs.get("phoneQuality") || "opus128") === v ? " selected" : "", ">").concat(l, "</option>")).join(""), "</select></div></div>") : "", '\n      <div class="set-row"><div><h3>Playback log</h3><p>Why each song changed, newest first. If a song ever skips by itself, the reason shows up here.</p></div>\n        <div class="set-actions"><button class="btn" data-playlog>Show</button><button class="btn" data-diag>Copy diagnostics</button></div></div>\n      <div class="playlog" hidden></div>\n      <h2 class="set-group">Mar\xE9</h2>\n      <div class="set-row"><div><h3>Updates</h3><p class="upd-line">Version ').concat(esc(window.MARE_VERSION), '.</p></div>\n        <div class="set-actions"><button class="btn" data-reload hidden>Reload</button></div></div>\n      <h2 class="set-group">Account</h2>'));
+    box.insertAdjacentHTML("afterbegin", '\n      <h2 class="set-group">Playback</h2>\n      '.concat(locked ? '<div class="set-row"><div><h3>Crossfade and volume levelling</h3><p>Not on iPhone and iPad: web apps can\'t change the volume there. Songs always play without gaps, and the side buttons set the volume.</p></div></div>' : '\n      <div class="set-row"><div><h3>Crossfade</h3><p>Blend the end of one song into the next. Songs always play without gaps.</p></div>\n        <div class="set-actions set-range"><input type="range" min="0" max="12" step="1" value="'.concat(cf, '" data-pref="crossfade" aria-label="Crossfade seconds"><output>').concat(cf ? cf + " s" : "Off", '</output></div></div>\n      <div class="set-row"><div><h3>Keep albums gapless</h3><p>Don\'t crossfade between songs from the same album, so live albums and mixes flow as intended.</p></div>\n        <label class="switch"><input type="checkbox" data-pref="smartFade" ').concat(Prefs.get("smartFade") ? "checked" : "", '><span></span></label></div>\n      <div class="set-row"><div><h3>Volume levelling</h3><p>Evens out loud and quiet songs using ReplayGain tags. Automatic uses album levels when you play an album and song levels otherwise.</p></div>\n        <div class="set-actions"><select class="select" data-pref="rg">').concat([["auto", "Automatic"], ["track", "Song"], ["album", "Album"], ["off", "Off"]].map(([v, l]) => '<option value="'.concat(v, '"').concat(Prefs.get("rg") === v ? " selected" : "", ">").concat(l, "</option>")).join(""), "</select></div></div>"), '\n      <div class="set-row"><div><h3>Streaming quality</h3><p>Original plays your files as they are (lossless and hi-res stay intact). The others are converted by Navidrome to save data on mobile: Opus sounds as good as MP3 at about half the size and keeps albums gapless').concat(CAN_OPUS ? "" : " (this device can't play Opus, so it gets MP3 instead)", '.</p></div>\n        <div class="set-actions"><select class="select" data-pref="quality">').concat([["original", "Original"], ["opus128", "Opus 128"], ["opus96", "Opus 96"], ["high", "MP3 320"], ["normal", "MP3 192"], ["low", "MP3 128"]].map(([v, l]) => '<option value="'.concat(v, '"').concat(Prefs.get("quality") === v ? " selected" : "", ">").concat(l, "</option>")).join(""), '</select></div></div>\n      <div class="set-row"><div><h3>Download quality</h3><p>Original keeps lossless files (large: an album can be 1\u20132 GB in hi-res). Opus 128 is about half the size of MP3 320 at the same sound quality.</p></div>\n        <div class="set-actions"><select class="select" data-pref="dlQuality">').concat([["opus128", "Opus 128"], ["high", "MP3 320"], ["original", "Original"]].map(([v, l]) => '<option value="'.concat(v, '"').concat(Prefs.get("dlQuality") === v ? " selected" : "", ">").concat(l, "</option>")).join(""), '</select></div></div>\n      <div class="set-row"><div><h3>Save the next songs ahead</h3><p>').concat(!Offline.supported ? "Needs the secure (HTTPS) address, like downloads." : locked ? "On iPhone and iPad, Mar\xE9 saves the playing song and the next 3 on this device and plays them from there, so a weak connection can't stop a song and the next one starts without loading. The last 12 are kept. Turn this off to stream every song live." : "While a song plays, the next 3 are saved on this device one at a time, so the music keeps going if the connection drops. They are saved at your download quality and only played when the connection is gone; the last 10 are kept.", '</p></div>\n        <label class="switch"><input type="checkbox" data-pref="ahead" ').concat(Ahead.on() ? "checked" : "", " ").concat(Offline.supported ? "" : "disabled", "><span></span></label></div>\n      ").concat(locked && Offline.supported ? '<div class="set-row"><div><h3>Phone playback quality</h3><p>The quality of those saved songs. Opus 128 sounds the same as your files through the phone\'s speaker or Bluetooth earbuds and is 4\u20138 MB a song. Original streams your files live as before (large, and nothing is saved to play from).</p></div>\n        <div class="set-actions"><select class="select" data-pref="phoneQuality">'.concat([["opus128", CAN_OPUS ? "Opus 128" : "MP3 320 (no Opus here)"], ["high", "MP3 320"], ["original", "Original (live)"]].map(([v, l]) => '<option value="'.concat(v, '"').concat((Prefs.get("phoneQuality") || "opus128") === v ? " selected" : "", ">").concat(l, "</option>")).join(""), "</select></div></div>") : "", '\n      <div class="set-row"><div><h3>Playback log</h3><p>Why each song changed, newest first. If a song ever skips by itself, the reason shows up here.</p></div>\n        <div class="set-actions"><button class="btn" data-playlog>Show</button><button class="btn" data-diag>Copy diagnostics</button></div></div>\n      <div class="playlog" hidden></div>\n      <h2 class="set-group">Mar\xE9</h2>\n      <div class="set-row"><div><h3>Updates</h3><p class="upd-line">Version ').concat(esc(window.MARE_VERSION), '.</p></div>\n        <div class="set-actions"><button class="btn" data-reload hidden>Reload</button></div></div>\n      <div class="set-row"><div><h3>Globe lookups</h3><p class="geo-line">Where your artists are from, on the Collection page.</p></div></div>\n      <h2 class="set-group">Account</h2>'));
     updateStatus(box);
+    geoStatus(box);
     $("[data-playlog]", box).addEventListener("click", (e) => {
       const out = $(".playlog", box);
       out.hidden = !out.hidden;
@@ -744,6 +776,10 @@ songMenu = function(anchor, s) {
       if (!el) return;
       const k = el.dataset.pref;
       const v = el.type === "checkbox" ? el.checked : el.type === "range" ? +el.value : el.value;
+      if (k === "phoneQuality") {
+        Quality.setPhone(v);
+        return;
+      }
       Prefs.set(k, v);
       if (k === "crossfade") el.nextElementSibling.textContent = v ? "".concat(v, " s") : "Off";
       if (k === "rg") Player.applyVolume();
@@ -752,7 +788,6 @@ songMenu = function(anchor, s) {
         if (v) Ahead.run();
         else Ahead.clear();
       }
-      if (k === "phoneQuality") Ahead.run();
     });
   };
 })();
@@ -893,6 +928,20 @@ async function updateStatus(box) {
     btn.hidden = false;
   } else line.textContent = "Version ".concat(v, ". ").concat(text);
 }
+async function geoStatus(box) {
+  const line = $(".geo-line", box);
+  if (!line || !window.Geo) return;
+  await Geo.sync();
+  if (!line.isConnected) return;
+  const srv = Geo.server;
+  if (!srv) {
+    line.textContent = "Done in each browser by itself. Your Mar\xE9 server can do them once for all your devices: run the install command on the Proxmox host again and give it a Navidrome login when it asks.";
+    return;
+  }
+  const when = srv.at ? new Date(srv.at).toLocaleString(void 0, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+  const done = Math.max(0, (srv.total || 0) - (srv.pending || 0));
+  line.textContent = srv.state === "failed" ? "Your Mar\xE9 server does them, but its last run failed: ".concat(srv.note || "no reason given.", " (").concat(when, ")") : "Done by your Mar\xE9 server for all your devices: ".concat(done.toLocaleString(), " of ").concat((srv.total || 0).toLocaleString(), " artists").concat(srv.pending ? ", still going" : "", ". Last run ").concat(when, ".");
+}
 function diagnostics() {
   var _a;
   const a = Player.audio, sizes = {};
@@ -961,6 +1010,77 @@ const Ahead = {
     if (this.phone() || Date.now() - this.since > 3e4) return true;
     return !!(b.length && d && b.end(b.length - 1) + (a._offset || 0) >= d - 2);
   },
+  // The list says which copies exist; storage is the truth (iOS may empty it, an older release deleted it on update).
+  // Copies that are listed but gone are forgotten, so a song never starts from a missing copy.
+  async check(cache) {
+    try {
+      const there = new Set((await cache.keys()).map((r) => new URL(r.url).pathname));
+      const l = this.list(), keep = l.filter((k) => there.has(k));
+      if (keep.length !== l.length) this.remember(keep);
+    } catch {
+    }
+  },
+  // Fetch a copy, giving up when no data arrives for 15 s (walking from Wi-Fi to mobile data can leave a download hanging
+  // forever, and it held up every song after it).
+  async fetchCopy(url) {
+    const ac = typeof AbortController === "function" ? new AbortController() : null;
+    let timer;
+    const arm = () => {
+      clearTimeout(timer);
+      if (ac) timer = setTimeout(() => ac.abort(), 15e3);
+    };
+    arm();
+    try {
+      const r = await fetch(url, ac ? { signal: ac.signal } : {});
+      if (!r.ok) return null;
+      const type = r.headers.get("Content-Type") || "audio/mpeg";
+      if (!r.body || !r.body.getReader) return { type, blob: await r.blob() };
+      const rd = r.body.getReader(), parts = [];
+      for (; ; ) {
+        const { done, value } = await rd.read();
+        if (done) break;
+        parts.push(value);
+        arm();
+      }
+      return { type, blob: new Blob(parts, { type }) };
+    } catch {
+      return ac && ac.signal.aborted ? "stuck" : null;
+    } finally {
+      clearTimeout(timer);
+    }
+  },
+  // How long a copy really is, in seconds, when that can be read from the file: an Ogg Opus file says it in its last
+  // page (granule position at 48 kHz, minus the pre-skip). null when it can't be told.
+  async length(blob) {
+    try {
+      const head = new Uint8Array(await blob.slice(0, 64).arrayBuffer()), magic = String.fromCharCode(head[0], head[1], head[2], head[3]);
+      const u32 = (o) => head[o] + head[o + 1] * 256 + head[o + 2] * 65536 + head[o + 3] * 16777216;
+      if (magic === "RIFF") return u32(28) ? (blob.size - 44) / u32(28) : null;
+      if (magic !== "OggS") return null;
+      const at = 27 + head[26];
+      const skip = String.fromCharCode(...head.slice(at, at + 8)) === "OpusHead" ? head[at + 10] | head[at + 11] << 8 : 0;
+      const tail = new Uint8Array(await blob.slice(Math.max(0, blob.size - 65536)).arrayBuffer());
+      for (let i = tail.length - 27; i >= 0; i--) {
+        if (tail[i] !== 79 || tail[i + 1] !== 103 || tail[i + 2] !== 103 || tail[i + 3] !== 83 || tail[i + 4] !== 0) continue;
+        let g = 0;
+        for (let k = 7; k >= 0; k--) g = g * 256 + tail[i + 6 + k];
+        if (g <= 0 || g > 48e3 * 86400) continue;
+        return Math.max(0, g - skip) / 48e3;
+      }
+    } catch {
+    }
+    return null;
+  },
+  // A copy shorter than its song (Navidrome's converter stopped early, the connection closed "cleanly") is not kept.
+  async whole(s, blob, q) {
+    const d = s.duration || 0;
+    if (!q || d < 20) return true;
+    const len = await this.length(blob);
+    if (len != null) return len >= d - 3;
+    return blob.size >= d * q.kbps * 125 * 0.7;
+  },
+  bad: {},
+  // song id -> copies that came out short (one more try, then that song streams live)
   async run() {
     if (this.busy || !this.on() || !this.ready()) return;
     if (store.get("aheadTag") !== this.tag()) {
@@ -973,16 +1093,24 @@ const Ahead = {
     this.busy = true;
     try {
       const cache = await caches.open(this.CACHE);
+      await this.check(cache);
       for (const s of want) {
-        if (d.songs[s.id] || this.has(s.id)) continue;
+        if (d.songs[s.id] || this.has(s.id) || (this.bad[s.id] || 0) >= 2) continue;
         if (!this.on() || Offline.offline) break;
         const q = this.spec(), tag = this.tag();
-        const r = await fetch(API.stream(s.id, q ? { format: q.format, maxBitRate: q.kbps } : null));
-        if (!r.ok) continue;
-        const blob = await r.blob();
-        if (!blob.size) continue;
+        const got = await this.fetchCopy(API.stream(s.id, q ? { format: q.format, maxBitRate: q.kbps } : null));
+        if (got === "stuck") {
+          this.bad[s.id] = (this.bad[s.id] || 0) + 1;
+          continue;
+        }
+        if (!got || !got.blob.size) continue;
+        const blob = got.blob;
         if (tag !== this.tag()) break;
-        await cache.put(this.key(s.id), new Response(blob, { headers: { "Content-Type": r.headers.get("Content-Type") || "audio/mpeg", "Content-Length": blob.size } }));
+        if (!await this.whole(s, blob, q)) {
+          this.bad[s.id] = (this.bad[s.id] || 0) + 1;
+          continue;
+        }
+        await cache.put(this.key(s.id), new Response(blob, { headers: { "Content-Type": got.type, "Content-Length": blob.size } }));
         const l = this.list().filter((k) => k !== this.key(s.id));
         l.push(this.key(s.id));
         const keepNow = new Set(Player.queue.slice(Player.index, Player.index + 1 + this.NEXT).map((x) => this.key(x.id)));
@@ -1001,20 +1129,24 @@ const Ahead = {
   async clear() {
     store.del("ahead");
     this.set = /* @__PURE__ */ new Set();
+    this.bad = {};
     try {
       await caches.delete(this.CACHE);
     } catch {
     }
   },
-  // A copy that turned out to be gone (iOS may clear storage): stop offering it.
-  forget(id) {
+  // A copy that turned out to be gone (iOS may clear storage) or short: stop offering it. short = it ended early, so
+  // it counts as a bad copy (one more is fetched; if that one is short too, the song streams live).
+  forget(id, short) {
+    if (short) this.bad[id] = (this.bad[id] || 0) + 1;
     this.remember(this.list().filter((k) => k !== this.key(id)));
     caches.open(this.CACHE).then((c) => c.delete(this.key(id))).catch(() => {
     });
   },
-  // Phone playback: a live song that stopped moving (weak connection) carries on from its saved copy when that has
-  // arrived, otherwise the stream is reloaded at the same point. Checked once a second while playing.
-  watch: { id: null, pos: -1, still: 0, acted: 0 },
+  // Phone playback: a song that stopped moving is rescued, checked once a second while playing. A live song (weak
+  // connection) carries on from its saved copy when that has arrived, otherwise the stream is reloaded at the same
+  // point. A song playing from its copy is reloaded from it once; if it sticks again, it carries on live.
+  watch: { id: null, pos: -1, still: 0, acted: 0, local: 0 },
   stallCheck() {
     const a = Player.audio, s = Player.current(), w = this.watch;
     if (!this.phone() || !s || a.paused || a.ended || UI.scrubbing) {
@@ -1022,16 +1154,32 @@ const Ahead = {
       return;
     }
     const p = Player.pos();
-    if (w.id !== s.id || Math.abs(p - w.pos) > 0.05) {
+    if (w.id !== s.id) {
       w.id = s.id;
+      w.pos = p;
+      w.still = 0;
+      w.local = 0;
+      return;
+    }
+    if (Math.abs(p - w.pos) > 0.05) {
       w.pos = p;
       w.still = 0;
       return;
     }
-    if (++w.still < 5 || a._local || Date.now() - w.acted < 1e4) return;
+    if (++w.still < 5 || Date.now() - w.acted < 1e4) return;
     w.acted = Date.now();
     w.still = 0;
-    if (this.has(s.id)) {
+    if (a._local && !Offline.hasSong(s.id)) {
+      if (w.local++ === 0) {
+        Player.note("stalled on the saved copy, reloading it (".concat(Player.diag(), ")"));
+        Player.reload(s, p);
+      } else {
+        Player.note("stalled on the saved copy again, carrying on live (".concat(Player.diag(), ")"));
+        this.forget(s.id, true);
+        Player.reload(s, p);
+      }
+    } else if (a._local) Player.reload(s, p);
+    else if (this.has(s.id)) {
       Player.note("stalled, carrying on from the saved copy (".concat(Player.diag(), ")"));
       Player.reload(s, p);
     } else Player.resume("stalled, reloading (".concat(Player.diag(), ")"));
@@ -1048,5 +1196,7 @@ const Ahead = {
     if (!Player.audio.paused && (Ahead.phone() || Player.index < Player.queue.length - 1)) Ahead.run();
   }, 1e4);
   setInterval(() => Ahead.stallCheck(), 1e3);
+  if (Offline.supported) caches.open(Ahead.CACHE).then((c) => Ahead.check(c)).catch(() => {
+  });
 }
 window.Ahead = Ahead;

@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# For test/audit_iphone.py: a transcoder that sometimes stops early but ends its output normally, the way a converted
+# stream can arrive cut short (ffmpeg dying, a proxy ending the reply). AUDIT_CUT = share of conversions cut (0.3).
+real=${AUDIT_REAL_FFMPEG:-/usr/bin/ffmpeg}; args=("$@"); in=""
+for ((i=0; i<${#args[@]}; i++)); do [[ ${args[i]} == -i ]] && in=${args[i+1]}; done
+if [[ -n $in && " $* " == *" -f "* && " $* " != *" -f image"* ]] && python3 -c "import random,sys;sys.exit(0 if random.random()<float('${AUDIT_CUT:-0.3}') else 1)"; then
+  d=$(ffprobe -v 0 -show_entries format=duration -of csv=p=0 "$in" 2>/dev/null)
+  if [[ -n $d ]]; then t=$(python3 -c "import random;print(round($d*random.uniform(0.4,0.75),1))"); echo "$(date +%T) cut $in at $t of $d" >> "${AUDIT_CUT_LOG:-/dev/null}"; exec "$real" -t "$t" "${args[@]}"; fi
+fi
+exec "$real" "${args[@]}"

@@ -27,7 +27,11 @@ for f in app/legacy/*.js app/legacy-polyfills.js app/sw.js app/globe-lib.js app/
 done
 grep -q 'cqw\|clamp(\|aspect-ratio: 1;$' app/legacy/app.css && grep -n 'cqw\|clamp(' app/legacy/app.css | head -3 | sed 's/^/note (legacy css, has a stand-in): /' >&2 || true
 grep -q "var MARE_V = '$VER'" app/index.html || { echo "app/index.html: set MARE_V to '$VER' in the loader" >&2; exit 1; }
-sed "s/__VERSION__/$VER/" build/mare.sh.in > mare.sh
+# The globe's server job (build/mare-geo.py) travels inside the installer: the container's own update writes it out again.
+python3 -c "import ast,sys; ast.parse(open('build/mare-geo.py').read())" || { echo "build/mare-geo.py doesn't parse" >&2; exit 1; }
+! grep -q '^MARE_GEO_PY$' build/mare-geo.py || { echo "build/mare-geo.py contains the line that ends it inside mare.sh" >&2; exit 1; }
+sed "s/__VERSION__/$VER/" build/mare.sh.in | sed -e '/^__GEO_SCRIPT__$/{r build/mare-geo.py' -e 'd}' > mare.sh
+! grep -q '^__GEO_SCRIPT__$' mare.sh || { echo "mare.sh: the globe job was not put in" >&2; exit 1; }
 chmod +x mare.sh
 bash -n mare.sh
 echo "Built mare.sh v$VER ($(wc -c < mare.sh) bytes)"

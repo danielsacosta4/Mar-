@@ -40,7 +40,10 @@ const Sheet = {
         }
         done(v);
       };
-      setTimeout(() => (input ? f.v : $('button[type="submit"]', f)).focus(), 30);
+      // Focus at once, inside the tap: iOS only opens the keyboard for a focus that happens during the tap itself.
+      const first = input ? f.v : $('button[type="submit"]', f);
+      try { first.focus({ preventScroll: true }); } catch { first.focus(); }
+      setTimeout(() => { if (document.activeElement !== first) first.focus(); }, 30);
       wrap._form = f;
     });
   },
@@ -96,6 +99,22 @@ const Quality = {
       el.title = conv ? `Converted to ${specName(cspec)} kbps from the original (${q.detail}). Click to change.` : `${q.detail}. Click to change the streaming quality.`;
     });
   },
+  // Phone playback quality (iPhone / iPad), from the player's label or Settings. The copies were made at the old quality:
+  // the playing song moves to the live stream at the same point FIRST, then the copies go (a copy pulled away while an
+  // iPhone is still reading it piece by piece is heard as a stumble or a stop).
+  async setPhone(k) {
+    const now = Prefs.get('phoneQuality') || 'opus128';
+    if (k === now) return;
+    const a = Player.audio, cur = Player.current(), onCopy = !!cur && a._local && !Offline.hasSong(cur.id);
+    Prefs.set('phoneQuality', k);
+    const gone = Ahead.clear();   // forgets the list at once (so the moves below stream live); the files go meanwhile
+    if (k === 'original') Player.setQuality('original');   // "live" means the files as they are
+    else if (onCopy) Player.setQuality(Prefs.get('quality'));
+    await gone; store.set('aheadTag', Ahead.tag());
+    Ahead.run();
+    toast(k === 'original' ? 'Streaming the original files live' : `Songs are saved on the phone as ${specName(qualitySpec(k))} kbps`);
+    Quality.sync(Player.current());
+  },
   // Quick picker; changing it applies to the song that's playing straight away.
   pick(anchor) {
     const s = Player.current();
@@ -106,19 +125,7 @@ const Quality = {
       const list = [['opus128', CAN_OPUS ? 'Opus 128 kbps' : 'MP3 320 kbps'], ...(CAN_OPUS ? [['high', 'MP3 320 kbps']] : []),
         ['original', `Original, streamed live${s ? ` (${fileLabel(s)})` : ''}`]];
       const ticked = list.some(([k]) => k === now) ? now : 'opus128';
-      Menu.open(anchor, list.map(([k, l]) => ({ key: 'pq-' + k, label: `${k === ticked ? '✓ ' : '\u2003 '}${l}`, run: async () => {
-        if (k === now) return;
-        Prefs.set('phoneQuality', k);
-        // The copies were made at the old quality: drop them first, then let the playing song carry on live at the
-        // same point (a copy pulled away under it would be heard as a stumble).
-        const a = Player.audio, cur = Player.current(), onCopy = !!cur && a._local && !Offline.hasSong(cur.id);
-        await Ahead.clear(); store.set('aheadTag', Ahead.tag());
-        if (k === 'original') Player.setQuality('original');   // "live" means the files as they are
-        else if (onCopy) Player.setQuality(Prefs.get('quality'));
-        Ahead.run();
-        toast(k === 'original' ? 'Streaming the original files live' : `Songs are saved on the phone as ${specName(qualitySpec(k))} kbps`);
-        Quality.sync(Player.current());
-      } })));
+      Menu.open(anchor, list.map(([k, l]) => ({ key: 'pq-' + k, label: `${k === ticked ? '✓ ' : '\u2003 '}${l}`, run: () => this.setPhone(k) })));
       return;
     }
     const cur = Prefs.get('quality');
@@ -421,8 +428,14 @@ const Offline = {
     }
     // Keep checking quietly, so the notice goes away by itself once the server answers again.
     clearInterval(this._retry);
-    if (v) this._retry = setInterval(() => API.call('ping').catch(() => {}), 15000);
-    if (!v) { bar?.remove(); Player.flushScrobbles(); }
+    if (v) this._retry = setInterval(() => API.call('ping').catch(() => {}), Player.waitNet ? 5000 : 15000);
+    if (!v) { bar?.remove(); Player.flushScrobbles(); Player.netBack(); }
+  },
+  // A song is waiting for the connection: check every 5 s instead of 15, so it carries on soon after it's back.
+  hurry() {
+    if (!this.offline) return;
+    clearInterval(this._retry);
+    this._retry = setInterval(() => API.call('ping').catch(() => {}), 5000);
   },
 };
 
@@ -486,7 +499,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && Of
       this.route = r;
       const main = $('#main');
       const key = r.name === 'album' ? `album:${r.id}` : r.name === 'playlist' ? `playlist:${r.id}` : null;
-      if (key && offlineItemView(main, key)) return;
+      if (key) { main.scrollTop = 0; if (offlineItemView(main, key)) { this.backButton?.(r, main, true); return; } }
       if (Offline.count()) { location.hash = '#/downloads'; return; }
     }
     const wasOffline = Offline.offline;
@@ -495,8 +508,9 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && Of
     // now that we know, show the downloaded copy instead of the error.
     if (!wasOffline && Offline.offline && $('#main > .empty [data-act="reload"]')) return UI.render();
     const more = $('#more');
+    UI._io?.disconnect(); UI._io = null;   // the last page's "load more" watcher (each page used to leave one behind)
     if (more && 'IntersectionObserver' in window) {
-      const io = new IntersectionObserver((es) => { if (es[0].isIntersecting && !more.hidden && !more.disabled) more.click(); }, { root: $('#main'), rootMargin: '800px' });
+      const io = UI._io = new IntersectionObserver((es) => { if (es[0].isIntersecting && !more.hidden && !more.disabled) more.click(); }, { root: $('#main'), rootMargin: '800px' });
       io.observe(more);
       const prev = more.onclick;
       more.onclick = async () => { more.disabled = true; try { await prev(); } finally { more.disabled = false; } };
@@ -648,8 +662,10 @@ songMenu = function (anchor, s) {
       <h2 class="set-group">Maré</h2>
       <div class="set-row"><div><h3>Updates</h3><p class="upd-line">Version ${esc(window.MARE_VERSION)}.</p></div>
         <div class="set-actions"><button class="btn" data-reload hidden>Reload</button></div></div>
+      <div class="set-row"><div><h3>Globe lookups</h3><p class="geo-line">Where your artists are from, on the Collection page.</p></div></div>
       <h2 class="set-group">Account</h2>`);
     updateStatus(box);
+    geoStatus(box);
     $('[data-playlog]', box).addEventListener('click', (e) => {
       const out = $('.playlog', box);
       out.hidden = !out.hidden;
@@ -670,12 +686,12 @@ songMenu = function (anchor, s) {
       if (!el) return;
       const k = el.dataset.pref;
       const v = el.type === 'checkbox' ? el.checked : el.type === 'range' ? +el.value : el.value;
+      if (k === 'phoneQuality') { Quality.setPhone(v); return; }   // same as the player's quality label
       Prefs.set(k, v);
       if (k === 'crossfade') el.nextElementSibling.textContent = v ? `${v} s` : 'Off';
       if (k === 'rg') Player.applyVolume();
       if (k === 'quality') Player.setQuality(v);
       if (k === 'ahead') { if (v) Ahead.run(); else Ahead.clear(); }
-      if (k === 'phoneQuality') Ahead.run();   // copies at the old quality are dropped there
     });
   };
 })();
@@ -793,6 +809,20 @@ async function updateStatus(box) {
   else line.textContent = `Version ${v}. ${text}`;
 }
 
+// Who looks up where the artists are from: the Maré server once for every device (1.9.0), or each browser for itself.
+async function geoStatus(box) {
+  const line = $('.geo-line', box);
+  if (!line || !window.Geo) return;
+  await Geo.sync();
+  if (!line.isConnected) return;
+  const srv = Geo.server;
+  if (!srv) { line.textContent = 'Done in each browser by itself. Your Maré server can do them once for all your devices: run the install command on the Proxmox host again and give it a Navidrome login when it asks.'; return; }
+  const when = srv.at ? new Date(srv.at).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+  const done = Math.max(0, (srv.total || 0) - (srv.pending || 0));
+  line.textContent = srv.state === 'failed' ? `Your Maré server does them, but its last run failed: ${srv.note || 'no reason given.'} (${when})`
+    : `Done by your Maré server for all your devices: ${done.toLocaleString()} of ${(srv.total || 0).toLocaleString()} artists${srv.pending ? ', still going' : ''}. Last run ${when}.`;
+}
+
 // Everything worth knowing about playback problems on this device, as plain text to paste (no passwords or tokens).
 function diagnostics() {
   const a = Player.audio, sizes = {};
@@ -841,6 +871,63 @@ const Ahead = {
     if (this.phone() || Date.now() - this.since > 30000) return true;
     return !!(b.length && d && b.end(b.length - 1) + (a._offset || 0) >= d - 2);
   },
+  // The list says which copies exist; storage is the truth (iOS may empty it, an older release deleted it on update).
+  // Copies that are listed but gone are forgotten, so a song never starts from a missing copy.
+  async check(cache) {
+    try {
+      const there = new Set((await cache.keys()).map((r) => new URL(r.url).pathname));
+      const l = this.list(), keep = l.filter((k) => there.has(k));
+      if (keep.length !== l.length) this.remember(keep);
+    } catch { /* ignore */ }
+  },
+  // Fetch a copy, giving up when no data arrives for 15 s (walking from Wi-Fi to mobile data can leave a download hanging
+  // forever, and it held up every song after it).
+  async fetchCopy(url) {
+    const ac = typeof AbortController === 'function' ? new AbortController() : null;
+    let timer;
+    const arm = () => { clearTimeout(timer); if (ac) timer = setTimeout(() => ac.abort(), 15000); };
+    arm();
+    try {
+      const r = await fetch(url, ac ? { signal: ac.signal } : {});
+      if (!r.ok) return null;
+      const type = r.headers.get('Content-Type') || 'audio/mpeg';
+      if (!r.body || !r.body.getReader) return { type, blob: await r.blob() };
+      const rd = r.body.getReader(), parts = [];
+      for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); arm(); }
+      return { type, blob: new Blob(parts, { type }) };
+    } catch { return ac && ac.signal.aborted ? 'stuck' : null; } finally { clearTimeout(timer); }
+  },
+  // How long a copy really is, in seconds, when that can be read from the file: an Ogg Opus file says it in its last
+  // page (granule position at 48 kHz, minus the pre-skip). null when it can't be told.
+  async length(blob) {
+    try {
+      const head = new Uint8Array(await blob.slice(0, 64).arrayBuffer()), magic = String.fromCharCode(head[0], head[1], head[2], head[3]);
+      const u32 = (o) => head[o] + head[o + 1] * 256 + head[o + 2] * 65536 + head[o + 3] * 16777216;
+      if (magic === 'RIFF') return u32(28) ? (blob.size - 44) / u32(28) : null;   // WAV: bytes after the header / bytes per second
+      if (magic !== 'OggS') return null;
+      const at = 27 + head[26];   // the first packet, after the page header and its segment table: "OpusHead"
+      const skip = String.fromCharCode(...head.slice(at, at + 8)) === 'OpusHead' ? head[at + 10] | (head[at + 11] << 8) : 0;
+      const tail = new Uint8Array(await blob.slice(Math.max(0, blob.size - 65536)).arrayBuffer());
+      for (let i = tail.length - 27; i >= 0; i--) {
+        if (tail[i] !== 0x4f || tail[i + 1] !== 0x67 || tail[i + 2] !== 0x67 || tail[i + 3] !== 0x53 || tail[i + 4] !== 0) continue;
+        let g = 0;
+        for (let k = 7; k >= 0; k--) g = g * 256 + tail[i + 6 + k];
+        if (g <= 0 || g > 48000 * 86400) continue;   // a page that ends no packet says -1
+        return Math.max(0, g - skip) / 48000;
+      }
+    } catch { /* ignore */ }
+    return null;
+  },
+  // A copy shorter than its song (Navidrome's converter stopped early, the connection closed "cleanly") is not kept.
+  async whole(s, blob, q) {
+    const d = s.duration || 0;
+    if (!q || d < 20) return true;
+    const len = await this.length(blob);
+    if (len != null) return len >= d - 3;
+    // No length in the file (MP3): by size. A converted MP3 has a steady bitrate; leave room for quiet passages.
+    return blob.size >= d * q.kbps * 125 * 0.7;
+  },
+  bad: {},   // song id -> copies that came out short (one more try, then that song streams live)
   async run() {
     if (this.busy || !this.on() || !this.ready()) return;
     if (store.get('aheadTag') !== this.tag()) { await this.clear(); store.set('aheadTag', this.tag()); }
@@ -850,16 +937,18 @@ const Ahead = {
     this.busy = true;
     try {
       const cache = await caches.open(this.CACHE);
+      await this.check(cache);
       for (const s of want) {
-        if (d.songs[s.id] || this.has(s.id)) continue;
+        if (d.songs[s.id] || this.has(s.id) || (this.bad[s.id] || 0) >= 2) continue;
         if (!this.on() || Offline.offline) break;
         const q = this.spec(), tag = this.tag();
-        const r = await fetch(API.stream(s.id, q ? { format: q.format, maxBitRate: q.kbps } : null));
-        if (!r.ok) continue;
-        const blob = await r.blob();
-        if (!blob.size) continue;
+        const got = await this.fetchCopy(API.stream(s.id, q ? { format: q.format, maxBitRate: q.kbps } : null));
+        if (got === 'stuck') { this.bad[s.id] = (this.bad[s.id] || 0) + 1; continue; }   // stuck twice: that song streams live
+        if (!got || !got.blob.size) continue;   // no connection: tried again on the next round
+        const blob = got.blob;
         if (tag !== this.tag()) break;   // the quality was changed while this one was on its way: not that copy
-        await cache.put(this.key(s.id), new Response(blob, { headers: { 'Content-Type': r.headers.get('Content-Type') || 'audio/mpeg', 'Content-Length': blob.size } }));
+        if (!(await this.whole(s, blob, q))) { this.bad[s.id] = (this.bad[s.id] || 0) + 1; continue; }
+        await cache.put(this.key(s.id), new Response(blob, { headers: { 'Content-Type': got.type, 'Content-Length': blob.size } }));
         const l = this.list().filter((k) => k !== this.key(s.id)); l.push(this.key(s.id));
         // Forget the oldest, but never the playing song or one of the songs coming up.
         const keepNow = new Set(Player.queue.slice(Player.index, Player.index + 1 + this.NEXT).map((x) => this.key(x.id)));
@@ -868,21 +957,32 @@ const Ahead = {
       }
     } catch { /* connection trouble: try again later */ } finally { this.busy = false; }
   },
-  async clear() { store.del('ahead'); this.set = new Set(); try { await caches.delete(this.CACHE); } catch { /* ignore */ } },
-  // A copy that turned out to be gone (iOS may clear storage): stop offering it.
-  forget(id) { this.remember(this.list().filter((k) => k !== this.key(id))); caches.open(this.CACHE).then((c) => c.delete(this.key(id))).catch(() => {}); },
+  async clear() { store.del('ahead'); this.set = new Set(); this.bad = {}; try { await caches.delete(this.CACHE); } catch { /* ignore */ } },
+  // A copy that turned out to be gone (iOS may clear storage) or short: stop offering it. short = it ended early, so
+  // it counts as a bad copy (one more is fetched; if that one is short too, the song streams live).
+  forget(id, short) {
+    if (short) this.bad[id] = (this.bad[id] || 0) + 1;
+    this.remember(this.list().filter((k) => k !== this.key(id)));
+    caches.open(this.CACHE).then((c) => c.delete(this.key(id))).catch(() => {});
+  },
 
-  // Phone playback: a live song that stopped moving (weak connection) carries on from its saved copy when that has
-  // arrived, otherwise the stream is reloaded at the same point. Checked once a second while playing.
-  watch: { id: null, pos: -1, still: 0, acted: 0 },
+  // Phone playback: a song that stopped moving is rescued, checked once a second while playing. A live song (weak
+  // connection) carries on from its saved copy when that has arrived, otherwise the stream is reloaded at the same
+  // point. A song playing from its copy is reloaded from it once; if it sticks again, it carries on live.
+  watch: { id: null, pos: -1, still: 0, acted: 0, local: 0 },
   stallCheck() {
     const a = Player.audio, s = Player.current(), w = this.watch;
     if (!this.phone() || !s || a.paused || a.ended || UI.scrubbing) { w.still = 0; return; }
     const p = Player.pos();
-    if (w.id !== s.id || Math.abs(p - w.pos) > 0.05) { w.id = s.id; w.pos = p; w.still = 0; return; }
-    if (++w.still < 5 || a._local || Date.now() - w.acted < 10000) return;
+    if (w.id !== s.id) { w.id = s.id; w.pos = p; w.still = 0; w.local = 0; return; }
+    if (Math.abs(p - w.pos) > 0.05) { w.pos = p; w.still = 0; return; }
+    if (++w.still < 5 || Date.now() - w.acted < 10000) return;
     w.acted = Date.now(); w.still = 0;
-    if (this.has(s.id)) { Player.note(`stalled, carrying on from the saved copy (${Player.diag()})`); Player.reload(s, p); }
+    if (a._local && !Offline.hasSong(s.id)) {
+      if (w.local++ === 0) { Player.note(`stalled on the saved copy, reloading it (${Player.diag()})`); Player.reload(s, p); }
+      else { Player.note(`stalled on the saved copy again, carrying on live (${Player.diag()})`); this.forget(s.id, true); Player.reload(s, p); }
+    } else if (a._local) Player.reload(s, p);   // a download: nothing else to play it from
+    else if (this.has(s.id)) { Player.note(`stalled, carrying on from the saved copy (${Player.diag()})`); Player.reload(s, p); }
     else Player.resume(`stalled, reloading (${Player.diag()})`);
   },
 };
@@ -891,5 +991,6 @@ const Ahead = {
   Player.onPlaying = function () { Ahead.since = Date.now(); playing(); setTimeout(() => Ahead.run(), Ahead.phone() ? 800 : 3000); };
   setInterval(() => { if (!Player.audio.paused && (Ahead.phone() || Player.index < Player.queue.length - 1)) Ahead.run(); }, 10000);
   setInterval(() => Ahead.stallCheck(), 1000);
+  if (Offline.supported) caches.open(Ahead.CACHE).then((c) => Ahead.check(c)).catch(() => {});
 }
 window.Ahead = Ahead;

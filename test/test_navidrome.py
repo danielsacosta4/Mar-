@@ -14,6 +14,11 @@ def nd(method, extra=''):
     return json.load(urlopen(f'{ND}/rest/{method}?u=admin&t={t}&s={salt}&v=1.16.1&c=test&f=json{extra}'))['subsonic-response']
 # Phone playback (1.7.0), iPhone rules: songs are saved on the device and played from there. Streaming quality stays
 # Original, like the owner's phone. The proof: the server is switched off mid-album and the music carries on.
+async def close_sheet(pg):
+    """The "Connect ListenBrainz" sheet is shown 0.6 s after Maré starts: wait for it briefly, or a click lands on it."""
+    if await pg.evaluate("!!(window.store && store.get('lbAsked'))"): return
+    try: await pg.wait_for_selector('.sheet [data-close]', timeout=3000); await pg.click('.sheet [data-close]'); await pg.wait_for_timeout(300)
+    except Exception: pass
 async def phone_playback(pg, albums):
     import subprocess
     here=os.path.dirname(os.path.abspath(__file__)); bad=[]
@@ -25,12 +30,10 @@ async def phone_playback(pg, albums):
         if not ok: bad.append(name)
     await pg.evaluate("Prefs.set('quality','original')")
     await pg.reload(); await pg.wait_for_selector('.shelf .card', timeout=20000)
-    if await pg.locator('.sheet [data-close]').count(): await pg.click('.sheet [data-close]')
+    await close_sheet(pg)
     check('service worker in control, phone playback on', await pg.evaluate("!!navigator.serviceWorker.controller && Ahead.phone()"))
     await pg.goto(B+'#/album/'+albums[0]['id']); await pg.wait_for_selector('.track'); await pg.wait_for_timeout(500)
-    # The welcome sheet can appear a moment after the page: wait for it briefly, or the first click lands on it.
-    try: await pg.wait_for_selector('.sheet [data-close]', timeout=2500); await pg.click('.sheet [data-close]'); await pg.wait_for_timeout(300)
-    except Exception: pass
+    await close_sheet(pg)
     await pg.evaluate("""window.__toasts=[]; const tt=window.toast; window.toast=(m)=>{__toasts.push(m); return tt(m)};
       window.__g={ended:0,gaps:[]}; const a=Player.audio;
       a.addEventListener('ended',()=>{__g.ended=performance.now()});
@@ -90,7 +93,7 @@ async def main():
         await pg.goto(B)
         await pg.evaluate("""async ([nd,q])=>{ await API.login(nd,'admin','secret'); Prefs.set('quality',q); localStorage.removeItem('mare.playlog'); }""",[ND,QUALITY])
         await pg.reload(); await pg.wait_for_selector('.shelf .card', timeout=20000)
-        if await pg.locator('.sheet [data-close]').count(): await pg.click('.sheet [data-close]')     # first-visit sheet
+        await close_sheet(pg)     # first-visit sheet
         if IPHONE:
             bad=await phone_playback(pg, albums)
             if errs: print('  page errors:', errs[:2])
@@ -98,7 +101,7 @@ async def main():
             print(f'RESULT [{NAME}, iPhone rules, phone playback]:', 'OK' if not bad else 'PROBLEMS: '+', '.join(bad)); return
         al=albums[0]
         await pg.goto(B+'#/album/'+al['id']); await pg.wait_for_selector('.track'); await pg.wait_for_timeout(500)
-        if await pg.locator('.sheet [data-close]').count(): await pg.click('.sheet [data-close]')
+        await close_sheet(pg)
         await pg.click('.track >> nth=0')
         await pg.evaluate("""window.__ev=[]; window.__toasts=[]; const tt=window.toast; window.toast=(m)=>{__toasts.push(m); return tt(m)};
           Player.els.forEach(el=>['error','stalled'].forEach(ev=>el.addEventListener(ev,()=>__ev.push(ev+(ev==='error'?' '+(el.error&&el.error.code):'')+'@'+Math.round(Player.pos())))))""")

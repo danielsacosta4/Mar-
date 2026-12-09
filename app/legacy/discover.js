@@ -184,7 +184,18 @@ const Radio = {
     return ((_a = this.state) == null ? void 0 : _a.label) || "";
   },
   clear() {
+    if (this.state) store.del("radio");
     this.state = null;
+  },
+  // The radio is remembered with the queue, so an endless shuffle stays endless when iOS closes the app and it's reopened.
+  save(st) {
+    const seed = st.seed && typeof st.seed === "object" ? { id: st.seed.id, name: st.seed.name, title: st.seed.title, artist: st.seed.artist } : st.seed;
+    store.set("radio", { kind: st.kind, seed, label: st.label });
+  },
+  restore() {
+    const r = store.get("radio");
+    if (!r || !r.kind || this.state) return;
+    this.state = { kind: r.kind, seed: r.seed, label: r.label, seen: new Set(Player.queue.map((x) => x.id)), busy: false, round: 1 };
   },
   async start(kind, seed) {
     const labels = {
@@ -204,13 +215,32 @@ const Radio = {
     if (kind === "song") first = [seed, ...first.filter((s) => s.id !== seed.id)];
     first.forEach((s) => state.seen.add(s.id));
     this.state = state;
+    this.save(state);
     Player.playList(first, 0, { shuffle: false, keepRadio: true });
   },
-  async maybeRefill() {
+  // More songs when 4 or fewer are left. A refill that fails (or finds nothing) is tried again after 5 s, then every
+  // 20 s while songs are still needed, instead of waiting for the next song change (the last song had no next chance).
+  // Returns the refill in progress, so the player can wait for it at the end of the queue.
+  maybeRefill() {
     const st = this.state;
-    if (!st || st.busy) return;
-    if (Player.queue.length - Player.index - 1 > 4) return;
-    st.busy = true;
+    if (!st) return Promise.resolve();
+    if (st.busy) return st.busy;
+    if (Player.queue.length - Player.index - 1 > 4) return Promise.resolve();
+    const n = Player.queue.length;
+    st.busy = this.refill(st).finally(() => {
+      st.busy = false;
+      if (this.state !== st || Player.queue.length > n) {
+        st.fails = 0;
+        return;
+      }
+      clearTimeout(st.retry);
+      st.fails = (st.fails || 0) + 1;
+      if (st.fails > 10) return;
+      st.retry = setTimeout(() => this.maybeRefill(), st.fails > 1 ? 2e4 : 5e3);
+    });
+    return st.busy;
+  },
+  async refill(st) {
     try {
       let more = [];
       for (let tries = 0; tries < 3 && more.length < 5; tries++) {
@@ -229,8 +259,6 @@ const Radio = {
       more.forEach((s) => st.seen.add(s.id));
       if (more.length) Player.addToQueue(more);
     } catch {
-    } finally {
-      st.busy = false;
     }
   },
   // Returns a batch of library songs for the station.

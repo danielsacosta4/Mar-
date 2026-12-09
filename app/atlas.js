@@ -17,6 +17,28 @@ const Geo = {
   },
   save() { store.set('geo', this.data()); },
 
+  // 1.9.0: the Maré server can do the lookups once for every device (mare-geo writes /geo.json every hour). When
+  // that file is there it is the source: this browser asks MusicBrainz nothing, and keeps a copy for instant display
+  // and for offline. `server` is null until asked, false when the server doesn't do it, else what the file says
+  // about itself: { at, total, pending, state, note }.
+  server: null,
+  async sync() {
+    if (API.base) { this.server = false; return false; }            // not served by the Maré container
+    const D = this.data();
+    try {
+      const res = await fetch(`geo.json?_=${Date.now()}`, { cache: 'no-store' });
+      if (res.status === 404) { delete D.srv; this.server = false; this.save(); return false; }   // not set up: lookups stay here
+      const j = res.ok ? await res.json() : null;
+      if (!j || j.v !== 1 || !j.a) throw new Error('not the globe file');
+      // What this browser had found by itself fills the gaps until the server has been through everyone.
+      D.a = Object.assign({}, D.a, j.a); D.p = Object.assign({}, D.p, j.p || {});
+      D.srv = { at: j.at || '', total: j.total || 0, pending: j.pending || 0, state: j.state || 'ok', note: j.note || '' };
+      this.save();
+    } catch { /* offline, or a server without this route: go by what was last known */ }
+    this.server = D.srv || false;
+    return !!this.server;
+  },
+
   // Album artists, the same list as the Artists page.
   async artists() {
     const r = await API.call('getArtists', {}, { cache: 5 * MIN });
@@ -95,7 +117,7 @@ const Geo = {
   // only ever waits for one of these). Stops quietly when MusicBrainz can't be reached; the next visit carries on.
   running: false,
   async build(tick) {
-    if (this.running) return;
+    if (this.running || this.server) return;                        // the server does the asking
     this.running = true;
     try {
       const list = await this.artists(), D = this.data();
@@ -181,16 +203,32 @@ const Atlas = {
   async mount(box) {
     if (!box) return;
     this.box = box;
+    // The same visit (the page redrew itself, e.g. when the catalog finished): keep the zoom. A new visit opens un-zoomed.
+    this.again = this.visit === UI.navs; this.visit = UI.navs;
     box.innerHTML = `<section class="section atlas"><div class="section-head"><h2>Where Your Artists Are From</h2></div>
       <p class="section-note atlas-note">Loading the map…</p><p class="section-note atlas-places" hidden></p>
       <div class="atlas-grid"><div class="atlas-globe"></div><div class="atlas-side"></div></div></section>`;
     try { this.lib = await this.loadLib(); } catch { if (box.isConnected) $('.atlas-note', box).textContent = 'The map couldn\'t be loaded. Check the connection and open Collection again.'; return; }
     if (!box.isConnected) return;
+    await Geo.sync();
     this.sum = await Geo.summary().catch(() => null);
     if (!this.sum || !box.isConnected) return;
     this.globe($('.atlas-globe', box));
     this.refresh();
-    if (this.sum.pending || this.sum.places.pending) Geo.build(() => this.onProgress());
+    if (Geo.server) this.watch();
+    else if (this.sum.pending || this.sum.places.pending) Geo.build(() => this.onProgress());
+  },
+  // The server is still going through the artists: look again now and then while this page is open.
+  pollMs: 30000,
+  watch() {
+    clearTimeout(this.poll);
+    if (!Geo.server || !(Geo.server.pending > 0) || !this.box?.isConnected) return;
+    this.poll = setTimeout(async () => {
+      if (!this.box?.isConnected) return;
+      await Geo.sync();
+      this.sum = await Geo.summary().catch(() => this.sum);
+      if (this.box?.isConnected) { this.refresh(); this.watch(); }
+    }, this.pollMs);
   },
   // New answers arrived: refresh the numbers now and then (not on every single artist).
   async onProgress() {
@@ -213,10 +251,16 @@ const Atlas = {
       el.setAttribute('class', `gl-c gl-l${level(n)}${this.sel === c.code ? ' on' : ''}`);
       el.firstChild.textContent = `${this.name(c.code) || c.name}${n ? ` · ${plural(n, 'artist')}` : ''}`;
     });
-    const found = s.total - s.pending;
-    $('.atlas-note', box).textContent = s.pending
-      ? `Finding out where your artists are from: ${found.toLocaleString()} of ${s.total.toLocaleString()} so far. MusicBrainz answers about one a second; this happens once and carries on whenever Maré is open.`
-      : `${s.countries.length} ${s.countries.length === 1 ? 'country' : 'countries'} · ${plural(s.total - s.unknown.length, 'artist')} placed${s.unknown.length ? ` · ${s.unknown.length} not found on MusicBrainz` : ''}. Drag the globe, or pick a country.`;
+    const found = s.total - s.pending, srv = Geo.server;
+    const counts = `${s.countries.length} ${s.countries.length === 1 ? 'country' : 'countries'} · ${plural(s.total - s.unknown.length - s.pending, 'artist')} placed${s.unknown.length ? ` · ${s.unknown.length} not found on MusicBrainz` : ''}.`;
+    const when = srv && srv.at ? new Date(srv.at).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+    $('.atlas-note', box).textContent = srv
+      ? (srv.state === 'failed' ? `Your Maré server couldn't do its lookups: ${srv.note || 'no reason given.'} What it found before is shown. ${counts}`
+        : s.pending ? `Your Maré server is finding out where your artists are from: ${found.toLocaleString()} of ${s.total.toLocaleString()} so far, about one a second. It carries on by itself, for all your devices; you can leave this page.`
+          : `${counts} Looked up by your Maré server for all your devices${when ? ` (last run ${when})` : ''}. Drag the globe, or pick a country.`)
+      : s.pending
+        ? `Finding out where your artists are from: ${found.toLocaleString()} of ${s.total.toLocaleString()} so far. MusicBrainz answers about one a second; this happens once and carries on whenever Maré is open.`
+        : `${counts} Drag the globe, or pick a country.`;
     // A measurement for now (1.8.4): would a map of towns have enough on it?
     const pl = s.places, line = $('.atlas-places', box);
     if (line) {
@@ -235,7 +279,7 @@ const Atlas = {
     const chips = (cur?.artists || []).slice().sort((a, b) => (b.albumCount || 0) - (a.albumCount || 0) || a.name.localeCompare(b.name));
     side.innerHTML = `${cur ? `<div class="atlas-sel"><span class="label">${cur.code === '-' ? 'Not placed' : 'Selected'}</span>
         <h3 class="cond">${esc(this.name(cur.code))}</h3><p class="atlas-n">${plural(cur.artists.length, 'artist')}</p>
-        ${cur.code === '-' ? `<p class="section-note">MusicBrainz has no country for these, or doesn't know them under this name. <button class="btn btn-link" data-act="atlas-retry">Try them again</button></p>` : ''}
+        ${cur.code === '-' ? `<p class="section-note">MusicBrainz has no country for these, or doesn't know them under this name. ${Geo.server ? 'Your server asks about them again once a month.' : '<button class="btn btn-link" data-act="atlas-retry">Try them again</button>'}</p>` : ''}
         <div class="chips">${chips.slice(0, 40).map((a) => `<a class="chip" href="#/artist/${esc(a.id)}">${esc(a.name)}</a>`).join('')}${chips.length > 40 ? `<span class="chip chip-more">and ${chips.length - 40} more</span>` : ''}</div></div>` : ''}
       <div class="atlas-rank">${shown.map((c, i) => `<button class="atlas-row${c.code === this.sel ? ' on' : ''}" data-act="atlas-pick" data-c="${esc(c.code)}">
           <span class="atlas-no">${c.code === '-' ? '' : i + 1}</span><span class="atlas-name">${esc(this.name(c.code))}</span><span class="atlas-count">${c.artists.length}</span></button>`).join('')}
@@ -302,9 +346,18 @@ const Atlas = {
     this.rim = svg.appendChild(el('circle', { class: 'gl-rim', cx: S / 2, cy: S / 2, r: this.R }));
     host.textContent = ''; host.appendChild(svg);
     host.insertAdjacentHTML('beforeend', `<button class="atlas-out" data-act="atlas-out" hidden>${icon('back')}Whole globe</button>`);
-    this.svg = svg; this.grat = grat; this.zoom = 1; this.flying = false;
+    this.svg = svg; this.grat = grat; this.flying = false;
+    if (!this.again) this.zoom = 1;
     this.ensurePaths();
     this.draw();
+    if (this.zoom > 1.05) this.loadDetail().then(() => { this.ensurePaths(); this.sharpen(); }).catch(() => {});
+    // Only turn while the globe can be seen (scrolled out of sight it kept redrawing, which costs battery).
+    this.inView = true;
+    this.io?.disconnect();
+    if ('IntersectionObserver' in window) {
+      this.io = new IntersectionObserver((es) => { this.inView = es[es.length - 1].isIntersecting; if (this.inView && this.spin) this.turn(); });
+      this.io.observe(svg);
+    }
 
     // Drag to turn (or, zoomed in, to move the map). On touch screens a sideways drag turns the whole globe and an
     // up/down drag still scrolls the page; zoomed in, the finger moves the map both ways.
@@ -370,10 +423,12 @@ const Atlas = {
   },
   // Turns slowly by itself until it is touched.
   turn() {
+    if (this.turning) return;
+    this.turning = true;
     let last = performance.now();
     const step = (t) => {
-      if (!this.spin || !this.svg?.isConnected) return;
-      if (!document.hidden) { this.rot = [this.rot[0] + (t - last) * 0.006, this.rot[1]]; this.draw(); }
+      if (!this.spin || !this.svg?.isConnected || !this.inView || document.hidden) { this.turning = false; return; }
+      this.rot = [this.rot[0] + Math.min(100, t - last) * 0.006, this.rot[1]]; this.draw();
       last = t;
       requestAnimationFrame(step);
     };
@@ -445,6 +500,7 @@ Object.assign(actions, {
 });
 
 // Esc leaves the zoomed view (when nothing else is open on top of the page).
+document.addEventListener('visibilitychange', () => { if (!document.hidden && Atlas.spin && Atlas.inView && Atlas.svg?.isConnected) Atlas.turn(); });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && Atlas.zoom > 1.05 && Atlas.svg?.isConnected && $('#np')?.hidden !== false && !$('.sheet')) Atlas.zoomOut();
 });
