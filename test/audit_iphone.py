@@ -287,11 +287,11 @@ async def run_G(ph, end):   # a busy listener
                 await asyncio.sleep(1.5); await ph.tap_sel('.np-close')
             elif k == 'quality':
                 q = random.choice(['opus128', 'high', 'original', 'opus128'])
-                await pg.goto(ph.url + '#/settings'); await pg.wait_for_selector('[data-pref=phoneQuality]', timeout=10000)
+                await pg.evaluate("location.hash = '#/settings'"); await pg.wait_for_selector('[data-pref=phoneQuality]', timeout=10000)   # goto to the same address reloads the page
                 await pg.select_option('[data-pref=phoneQuality]', q); ph.notes[-1] += f' -> {q}'
             elif k == 'browse':
                 where = random.choice(['#/collection', '#/year/2025', '#/albums', '#/artists', '#/home', '#/moments'])
-                await pg.goto(ph.url + where); ph.notes[-1] += ' ' + where
+                await pg.evaluate("h => location.hash = h", where); ph.notes[-1] += ' ' + where
                 await asyncio.sleep(3); await pg.mouse.wheel(0, 3000)
             elif k == 'jump': await ph.ev("Player.jump(Math.min(Player.index+2, Player.queue.length-1))")
             elif k == 'playnext': await ph.ev("(async()=>{ const r=await API.call('getAlbumList2',{type:'random',size:1}); const a=await API.call('getAlbum',{id:r.albumList2.album[0].id}); Player.playNext(a.album.song.slice(0,2)); })()")
