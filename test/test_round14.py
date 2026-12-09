@@ -239,7 +239,7 @@ async def main():
         for n,fn in (('1',case1),('2',case2),('3',case3),('4',case4),('5',case5)):
             if n in ONLY:
                 try: await fn(br, p)
-                except Exception as e: say(False, f'case {n} could not run: {e!r}'[:300]); reset()
+                except Exception as e: import traceback; traceback.print_exc(); say(False, f'case {n} could not run: {e!r}'[:300]); reset()
         await br.close()
     get('__real?0'); reset()
     print('RESULT:', 'OK' if not problems else f'PROBLEMS ({len(problems)}): '+' | '.join(problems))

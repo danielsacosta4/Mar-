@@ -437,7 +437,7 @@ def r14_stream(s,q):
     else: s.send_response(200)
     body=data[a:b+1]
     s.send_header('Accept-Ranges','bytes'); s.send_header('Content-Type','audio/wav'); s.send_header('Content-Length',str(len(body))); s.end_headers()
-    rate=32000; step=3200; i=0
+    rate=int(STATE['trickle']) if str(STATE.get('trickle')).isdigit() else 20000; step=2000; i=0
     try:
         while i<len(body):
             if STATE.get('down') or STATE.get('livefail'):
@@ -457,7 +457,7 @@ def do_GET3(s):
     if u.path=='/__conv':
         mode,_,ids=u.query.partition('&'); STATE['conv']=(mode,set(x for x in ids.split(',') if x)) if mode else None
         return s.send_json({'conv':[mode,ids]})
-    if u.path in ('/__trickle','/__livefail','/__hangapi'): STATE[u.path[3:]]=u.query=='1'; return s.send_json({k:v for k,v in STATE.items() if k!='conv'})
+    if u.path in ('/__trickle','/__livefail','/__hangapi'): STATE[u.path[3:]]=(u.query if u.query.isdigit() and u.query!='1' else True) if u.query not in ('','0') else False; return s.send_json({k:v for k,v in STATE.items() if k!='conv'})
     if u.path=='/__hold':
         if u.query: STATE['hold']=True; return r14_hold(s,{'id':u.query})
         STATE['hold']=False; return s.send_json({'hold':False})

@@ -139,7 +139,9 @@ class Phone:
             return True
         except Exception: return False
     async def tap_sel(s, sel):
-        box = await s.pg.locator(sel).first.bounding_box()
+        loc = s.pg.locator(sel).first
+        await loc.evaluate("el => el.scrollIntoView({block: 'center'})"); await asyncio.sleep(0.4)   # never tap under the player bar
+        box = await loc.bounding_box()
         if not box: return False
         await s.pg.touchscreen.tap(box['x'] + box['width'] / 2, box['y'] + box['height'] / 2); return True
 
