@@ -199,7 +199,7 @@ async def case4(br, p):
     print(f"  from the error to Maré's next step: {waited} s (the server stayed silent for {(t1-t0)/1000:.0f} s)")
     if err: say(waited<6, f'after a stream error Maré acts without waiting for an unanswered ping (it waited {waited} s, until the server answered)')
     skipped=[l for l in lines+mid if 'skipped after error' in l]
-    say(not skipped, 'the broken song is picked up where it stopped once the server answers'+(' (it was SKIPPED: the reload had reset the position to 0, so resume() refused)' if skipped else ''))
+    say(not skipped, 'the broken song is picked up where it stopped once the server answers'+(' (it was SKIPPED: the stall reload had already used up resume() at that position, and a failed reload makes no progress, so resume() refused)' if skipped else ''))
     await ctx.close(); reset()
 
 # ---------------------------------------------------------------------------------------------------------------------

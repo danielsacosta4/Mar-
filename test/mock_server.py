@@ -455,7 +455,7 @@ _get3=H.do_GET
 def do_GET3(s):
     u=urlparse(s.path); q={k:v[0] for k,v in parse_qs(u.query).items()}
     if u.path=='/__conv':
-        mode,_,ids=u.query.partition('&'); STATE['conv']=(mode,set(x for x in ids.split(',') if x)) if mode else None
+        mode,_,ids=u.query.partition('&'); STATE['conv']=[mode,[x for x in ids.split(',') if x]] if mode else None
         return s.send_json({'conv':[mode,ids]})
     if u.path in ('/__trickle','/__livefail','/__hangapi'): STATE[u.path[3:]]=(u.query if u.query.isdigit() and u.query!='1' else True) if u.query not in ('','0') else False; return s.send_json({k:v for k,v in STATE.items() if k!='conv'})
     if u.path=='/__hold':
