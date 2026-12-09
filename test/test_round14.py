@@ -6,7 +6,8 @@
 #  3  a new service worker (a new release) deletes the saved copies while the app still lists them
 #  4  requests without a time limit: a copy download that never finishes; a ping that never answers
 #  5  a network drop during a live song that has no copy (DROP=15 s by default; DROP=5 is ridden out in WebKit)
-# Mock hooks used: /__real, /__conv, /__trickle, /__livefail, /__hangapi, /__hold, /__swver, /__down (see mock_server.py).
+#  6  the phone playback quality changed while the song plays from its saved copy (Settings and the player-bar picker)
+# Mock hooks used: /__real, /__conv, /__trickle, /__livefail, /__hangapi, /__hold, /__swver, /__down, /__navi (see mock_server.py).
 import asyncio, sys, os, json, time
 from urllib.request import urlopen
 from playwright.async_api import async_playwright
@@ -243,62 +244,71 @@ async def case5(br, p):
 # ---------------------------------------------------------------------------------------------------------------------
 async def elstate(pg):
     return await pg.evaluate("""(()=>{const a=Player.audio, b=a.buffered; return {id:Player.current().id, paused:a.paused, ended:a.ended,
-      rs:a.readyState, ns:a.networkState, err:a.error&&a.error.code, t:+a.currentTime.toFixed(2), local:!!a._local,
+      rs:a.readyState, ns:a.networkState, err:a.error&&a.error.code, t:+a.currentTime.toFixed(1), local:!!a._local,
       src:(a.getAttribute('src')||'').split('?')[0].replace(/^.*\\/rest\\//,'rest/'), loaded:b.length?+b.end(b.length-1).toFixed(1):0,
-      dur:+Player.dur().toFixed(1), has:Ahead.has(Player.current().id), saved:Ahead.list().length, phone:Ahead.phone(), diag:Player.diag()}})()""")
+      has:Ahead.has(Player.current().id), saved:Ahead.list().length, phone:Ahead.phone()}})()""")
 
-async def moving(pg, secs=3):
-    p0=await pg.evaluate("Player.pos()"); await pg.wait_for_timeout(secs*1000); p1=await pg.evaluate("Player.pos()")
-    return p1>p0+0.5
+# What the service worker now answers for the file the player is reading (an iPhone keeps asking for small ranges of it
+# while it plays): status, total size, and the first bytes (OggS = the Opus copy, ID3 / ff fb = an MP3).
+PROBE="""(async()=>{ const u=Player.audio.getAttribute('src'); if(!u||!u.startsWith('/ahead/')) return {src:u&&u.split('?')[0].slice(0,30)};
+  const r=await fetch(u,{headers:{Range:'bytes=0-3'}}); const b=new Uint8Array(await r.arrayBuffer());
+  return {src:u, status:r.status, total:(r.headers.get('Content-Range')||'').split('/')[1]||null, head:String.fromCharCode(...b).replace(/[^ -~]/g,'.')}; })()"""
 
 async def case6(br, p):
-    """The phone playback quality is changed in Settings while a song plays from its saved copy."""
-    print('\n6. Phone playback quality changed in Settings while the song plays from its saved copy')
-    variants=[(t, full, via) for via in ('settings','picker') for t in ('high','original','opus128') for full in (True, False)]
-    only=os.environ.get('CASE6')   # e.g. CASE6=high,full,settings
-    for to, full, via in variants:
-        if only and only!=f"{to},{'full' if full else 'part'},{via}": continue
-        start='high' if to=='opus128' else 'opus128'
-        label=f"{via}: {start} -> {to}, song {'fully' if full else 'partly'} loaded"
-        print(f'\n  6 [{label}]')
-        if os.environ.get('NAVI','1')=='1': get('__navi?1')
-        ctx, pg = await setup(br, p)
-        if start!='opus128': await pg.evaluate(f"Prefs.set('phoneQuality','{start}')")
-        print('   CAN_OPUS', await pg.evaluate("CAN_OPUS"), '| tag now', await pg.evaluate("Ahead.tag()"))
-        await play_album(pg, 'al2'); first=await pg.evaluate("Player.current().id"); second=await pg.evaluate("Player.queue[Player.index+1].id")
-        await wait_copies(pg, [second])
-        await pg.evaluate("Player.next(false,'test: next')")
-        await pg.wait_for_function("(id)=>Player.current().id===id && Player.audio._local && !Player.audio.paused && Player.pos()>0.3", arg=second)
-        if full: await pg.wait_for_function("(()=>{const b=Player.audio.buffered; return b.length && b.end(b.length-1)>=Player.audio.duration-0.5})()", timeout=15000)
-        await pg.wait_for_timeout(1500)
-        print('   before:', await elstate(pg))
-        if via=='settings':
-            await pg.evaluate("location.hash='#/settings'"); await pg.wait_for_selector('[data-pref=phoneQuality]')
-        t0=await pg.evaluate("Date.now()")
-        if via=='settings':
-            await pg.select_option('[data-pref=phoneQuality]', to)
-        else:
-            await pg.evaluate(f"""(async()=>{{ const it={{}}; const orig=Menu.open; Menu.open=(a,list)=>{{ Object.assign(it, list.find(x=>x.key==='pq-{to}')); }};
-                Quality.pick(document.body); Menu.open=orig; if (it.run) await it.run(); }})()""")
-        await pg.wait_for_timeout(500)
-        print('   just after:', await elstate(pg))
-        print('   cache now:', await cache_keys(pg), '| tag', await pg.evaluate("Ahead.tag()"))
-        await pg.wait_for_timeout(12000)
-        st=await elstate(pg); tl=await pg.evaluate("__tl")
-        print('   12 s later:', st)
-        show(await playlog(pg, t0))
-        sil=silences(tl, t0)
-        print(f'   longest silence since the change: {sil} s')
-        stopped=sil>=8 and st['id']==second
-        say(not stopped, f'[{label}] music keeps playing after the quality change'+(f" (silent {sil} s; el paused={st['paused']} rs={st['rs']} ns={st['ns']} err={st['err']} src={st['src']})" if stopped else ''))
-        if stopped:
-            for what, js in (('tap on the progress bar (seekFraction 0.5)', "Player.seekFraction(0.5)"), ('play/pause twice', "Player.toggle(); setTimeout(()=>Player.toggle(), 400)"), ('next', "Player.next(false,'test: next')")):
-                t1=await pg.evaluate("Date.now()")
-                await pg.evaluate(js); ok=await moving(pg, 4)
-                st=await elstate(pg)
-                print(f"   after {what}: moving={ok} {st}"); show(await playlog(pg, t1))
-                if ok: break
-        await ctx.close(); reset(); get('__navi?0')
+    print('\n6. The phone playback quality is changed while the song plays from its saved copy (Settings select, then the player-bar picker)')
+    print('   (real Opus / MP3 copies: the mock imitates Navidrome\'s converter, /__navi?1)')
+    for via in ('settings', 'picker'):
+        for to in ('high', 'original', 'opus128'):
+            start='high' if to=='opus128' else 'opus128'
+            label=f"{via}: {start} -> {to}"
+            print(f'\n  6 [{label}]')
+            get('__navi?1')
+            ctx, pg = await setup(br, p)
+            if start!='opus128': await pg.evaluate(f"Prefs.set('phoneQuality','{start}')")
+            await play_album(pg, 'al2'); await wait_copies(pg, ['so2_2'])
+            await pg.evaluate("Player.next(false,'test: next')")
+            await pg.wait_for_function("Player.current().id==='so2_2' && Player.audio._local && !Player.audio.paused && Player.pos()>0.3")
+            await pg.wait_for_timeout(1500)
+            before=await pg.evaluate(PROBE)
+            print('   before:', await elstate(pg), '| file:', before)
+            if via=='settings':
+                await pg.evaluate("location.hash='#/settings'"); await pg.wait_for_selector('[data-pref=phoneQuality]')
+                t0=await pg.evaluate("Date.now()")
+                await pg.select_option('[data-pref=phoneQuality]', to)
+            else:
+                t0=await pg.evaluate("Date.now()")
+                await pg.evaluate(f"""(async()=>{{ let it=null; const o=Menu.open; Menu.open=(a,list)=>{{ it=list.find(x=>x.key==='pq-{to}'); }};
+                    try {{ Quality.pick(document.body); }} finally {{ Menu.open=o; }} if (it) await it.run(); }})()""")
+            seen=[]
+            for i in range(8):   # what the player's file is, every half second (the new copy is saved under the same name)
+                pr=await pg.evaluate(PROBE); seen.append(pr)
+                await pg.wait_for_timeout(500)
+            await pg.wait_for_timeout(8000)
+            st=await elstate(pg); tl=await pg.evaluate("__tl"); sil=silences(tl, t0)
+            print('   12 s later:', st); show(await playlog(pg, t0))
+            uniq=[]
+            for x in seen:
+                k=(x.get('status'), x.get('head'), x.get('total')) if x.get('status') else ('live', x.get('src'))
+                if k not in uniq: uniq.append(k)
+            print('   what the player\'s file answers after the change (in order):', uniq)
+            say(sil<8 and not st['paused'], f'[{label}] music keeps moving after the change (longest silence {sil} s)')
+            pulled=[k for k in uniq if k[0]!='live' and (k[0]!=206 or k[1]!=before.get('head') or k[2]!=before.get('total'))]
+            say(not pulled, f'[{label}] the file under the playing song is not taken away or swapped'+
+                (f" (the player still reads {before['src']}, {before['head']}… {before['total']} bytes; the service worker then answered {pulled}."
+                 " An iPhone asks for the file piece by piece while it plays, so the rest of the song would be a 404 or another file's bytes)" if pulled else ''))
+            await ctx.close(); reset(); get('__navi?0')
+
+    print('\n6b. Not Maré: how the long audit (audit_iphone.py run_G) reaches Settings: page.goto(<url>#/settings)')
+    ctx, pg = await setup(br, p)
+    await play_album(pg)
+    for n in (1, 2):
+        await pg.evaluate("window.__same=1")
+        await pg.goto(B+'#/settings'); await pg.wait_for_selector('[data-pref=phoneQuality]'); await pg.wait_for_timeout(1500)
+        st=await elstate(pg)
+        print(f"   goto #/settings, time {n} (from {'an album page' if n==1 else '#/settings'}): same page {await pg.evaluate('window.__same===1')}, paused {st['paused']}, at {st['t']} s")
+    print('   -> when the page is already at #/settings, goto loads the page again: Maré restarts paused (as after iOS closes the app),')
+    print('      and the audit counts that as a stop that nothing it does afterwards (seek, another quality change) can end.')
+    await ctx.close(); reset()
 
 async def main():
     reset(); get('__real?1')
