@@ -1,11 +1,13 @@
 # 1.10.0: Studio (Maré's side). The full-screen meters run on computers only: the sound goes through Web Audio
 # (player → own gain → tap → volume → speakers) from the first time Studio opens, and everything that sets the loudness
-# (volume bar, levelling, crossfade, sleep timer fade) must work the same through it. The display here is the stand-in
-# (app/studio-display.js) until the real one replaces it; the checks measure the sound themselves, with analysers added
-# by this test on MareAudio.tap (before the volume) and MareAudio.out (after it).
+# (volume bar, levelling, crossfade, sleep timer fade) must work the same through it. The display is the real one,
+# generated from the Studio design by build/studio.py (app/studio-display.js + .css): the checks measure the sound
+# themselves, with analysers added by this test on MareAudio.tap (before the volume) and MareAudio.out (after it), and
+# compare them with what the display measures (Studio.debug()). Also: the display draws, leaves only window.Studio and
+# scoped styles behind, stops every animation frame on close, and never loads under iPhone rules.
 # Runs: computer rules (1280x800), iPhone rules (volume can't be set) and a touch screen (phone viewport).
 # Starts its own mock on port 8851 (MARE_MOCK_PORT) unless MARE_URL points at a running one. Screenshots to argv[1].
-import asyncio, sys, os, json, subprocess, time
+import asyncio, sys, os, json, subprocess, time, math
 from urllib.request import urlopen
 from playwright.async_api import async_playwright
 from browser import launch, phone, NAME, WEBKIT
@@ -30,8 +32,14 @@ window.__ans=()=>{ if(window.__an) return; const c=MareAudio.ctx, t=c.createAnal
   MareAudio.tap.connect(t); MareAudio.out.connect(o); window.__an={tap:t,out:o}; };
 window.__meas=(ms=700)=>new Promise((r)=>{ __ans(); let t=0,o=0,n=0; const id=setInterval(()=>{ t+=__rms(__an.tap); o+=__rms(__an.out); n++; },40);
   setTimeout(()=>{ clearInterval(id); r({tap:t/n,out:o/n}); },ms); });
-window.__peak=(ms=600)=>new Promise((r)=>{ let m=0, w=0; const id=setInterval(()=>{ m=Math.max(m,Studio.level()); const b=document.querySelector('.sd-bar i'); w=Math.max(w,b?parseFloat(b.style.width)||0:0); },30);
-  setTimeout(()=>{ clearInterval(id); r([m,w]); },ms); });
+// the display's own momentary loudness (LUFS), highest over a while; -200 for silence
+window.__lufs=(ms=600)=>new Promise((r)=>{ let m=-200; const id=setInterval(()=>{ const l=Studio.debug().loud; if(l&&isFinite(l.M)) m=Math.max(m,l.M); },30);
+  setTimeout(()=>{ clearInterval(id); r(m); },ms); });
+// share of the display's canvas that isn't black (sampled every 7th pixel)
+window.__lit=()=>{ const c=document.querySelector('.studio-stage canvas'); if(!c||!c.width) return 0; const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;
+  let n=0,t=0; for(let i=0;i<d.length;i+=28){ t++; if(d[i]+d[i+1]+d[i+2]>24) n++; } return n/t; };
+// requestAnimationFrame calls, counted from now on
+window.__rafCount=()=>{ if(!window.__raf0){ window.__raf0=window.requestAnimationFrame; window.requestAnimationFrame=function(cb){ window.__rafN=(window.__rafN||0)+1; return window.__raf0.call(window,cb); }; } window.__rafN=0; };
 window.__gains=()=>({g:Player.els.map(e=>e._gain?e._gain.gain.value:null), v:Player.els.map(e=>e.volume), out:MareAudio.out?MareAudio.out.gain.value:null, cur:Player.cur});
 """
 problems=[]
@@ -59,6 +67,7 @@ async def computer(p, br):
     RG=10**(-7/20)   # album al1: album gain -7 dB, levelling "auto" while listening to the album
 
     print('-- before Studio')
+    get('__real?1')   # songs as long as their tags (47 s and more) until the section after closing: the display checks take a while
     await E("Prefs.set('crossfade',0); Prefs.set('rg','auto'); Player.setVolume(1)")
     await pg.goto(B+'#/album/al1'); await pg.wait_for_selector('.track'); await pg.click('.track >> nth=0')
     await pg.wait_for_function("!Player.audio.paused && Player.pos()>0.2", timeout=15000)
@@ -72,6 +81,7 @@ async def computer(p, br):
     await pg.screenshot(path=f'{SP}/r18-np-button.png')
 
     print('-- open from Now Playing')
+    keys0=await E("Object.keys(window)")
     await pg.click('.np-studio')
     await pg.wait_for_selector('#studio'); await pg.wait_for_timeout(1500)
     st=await E("({state:MareAudio.ctx&&MareAudio.ctx.state, on:MareAudio.on, note:!document.querySelector('.studio-note').hidden, noteText:document.querySelector('.studio-note').textContent.trim(), display:!!window.Studio, fs:document.fullscreenElement===document.querySelector('#studio')})")
@@ -85,7 +95,18 @@ async def computer(p, br):
         problems.append(f'{NAME}: AudioContext not running, graph checks skipped')
         await ctx.close(); return errs
     check('the sound path is on and running', st['state']=='running' and st['on'] and not st['note'])
-    check('the display (stand-in) was loaded and opened', st['display'] and await E("Studio.frames()>5"))
+    await pg.wait_for_function("window.Studio && Studio.debug().frames>20", timeout=8000)
+    dbg=await E("Studio.debug()")
+    check('the display (generated from the design) was loaded and runs', st['display'] and dbg['open'] and dbg['frames']>20 and not dbg['errors'],
+          f"frames {dbg['frames']}, tap {dbg['how']}, fonts {dbg['fonts']}, errors {dbg['errors']}")
+    check('it listens to Maré\'s music, not its own demo groove', bool(dbg['loud']) and dbg['loud']['mode']=='audio' and bool(dbg['how']) and await E("!document.querySelector('#bStart')"), str(dbg['how']))
+    new=sorted(set(await E("Object.keys(window)"))-set(keys0))
+    check('it leaves one global behind: window.Studio', new==['Studio'], f"{new}, removed after loading: {dbg['removedGlobals']}")
+    css=await E("[...document.styleSheets].filter(s=>(s.href||'').includes('studio-display.css')).flatMap(s=>[...s.cssRules].map(r=>r.cssText.slice(0,60)))")
+    check('its styles only reach inside Studio (or add fonts)', bool(css) and all(x.startswith('.studio .studio-stage') or x.startswith('@font-face') for x in css), str(css))
+    await pg.wait_for_timeout(1500)
+    lit=await E("__lit()")
+    check('it draws (the canvas is lit)', lit>0.004, f'{lit*100:.1f}% of the canvas lit')
     print('    full screen granted:', st['fs'], '(else a layer over the whole window)')
     box=await E("(()=>{const r=document.querySelector('#studio').getBoundingClientRect(); return [r.left,r.top,r.width,r.height,innerWidth,innerHeight]})()")
     check('it covers the whole window (or screen)', box[0]<=0 and box[1]<=0 and box[2]>=box[4] and box[3]>=box[5], str(box))
@@ -93,10 +114,17 @@ async def computer(p, br):
     check('the screen is kept awake (wake lock asked)', await E("window.__wake")>=1)
     g=await E("__gains()")
     check('the players stay at volume 1; levelling moved to the player\'s gain', all(x==1 for x in g['v']) and close(g['g'][g['cur']],RG,0.005) and close(g['out'],1,0.001), str(g))
-    m=await E("__meas()"); lv,bw=await E("__peak()")
+    m=await E("__meas()"); lu=await E("__lufs()"); ld=await E("Studio.debug().loud")
     check('the music reaches the tap and the speakers', m['tap']>0.01 and m['out']>0.01, str(m))
-    check('the stand-in\'s level moves while playing', lv>0.005 and bw>10, f'peak {lv:.4f}, bar {bw:.0f}%')
+    # The mock plays a 440 Hz sine on both channels: momentary loudness = -0.691 + 10 log10(2 x mean square) (K-weighting
+    # adds ~0.1 dB at 440 Hz), and its peak is the rms x 1.414.
+    want=-0.691+10*math.log10(2*m['tap']**2) if m['tap']>0 else -200; tpw=20*math.log10(m['tap']*math.sqrt(2)) if m['tap']>0 else -200
+    check('the display\'s loudness is what the tap carries (momentary, LUFS)', abs(lu-want)<1.5, f'display {lu:.1f}, expected {want:.1f} LUFS (tap rms {m["tap"]:.4f})')
+    okI=isinstance(ld['I'],(int,float)) and isinstance(ld['tpMax'],(int,float)) and abs(ld['I']-want)<2 and abs(ld['tpMax']-tpw)<1.5
+    check('…its integrated loudness and true peak are plausible', okI, f"I {ld['I']} LUFS, true peak {ld['tpMax']} dBTP (expected ~{want:.1f} / ~{tpw:.1f})")
     await pg.screenshot(path=f'{SP}/r18-studio.png')
+    fps=await E("new Promise((r)=>{ const f0=Studio.debug().frames, t0=performance.now(); setTimeout(()=>r((Studio.debug().frames-f0)*1000/(performance.now()-t0)),1000); })")
+    print(f'    display: {fps:.0f} frames a second here, {await E("Studio.debug().frameMs"):.1f} ms of work per frame')
     inf=await E("StudioHost.info()")
     await pg.wait_for_function("StudioHost.info() && StudioHost.info().tint", timeout=5000)
     inf=await E("StudioHost.info()")
@@ -106,11 +134,11 @@ async def computer(p, br):
             and 'getCoverArt' in inf['cover'] and 'size=600' in inf['cover'] and len(inf['tint'])==7 and inf['tint'].startswith('#'))
     check('song info: title, artist, album, year, bits/rate, quality as the player bar, dur/pos, cover (600), tint', okinfo, json.dumps({k:inf[k] for k in inf if k!='cover'}))
     await E("Player.toggle()"); await pg.wait_for_timeout(600)
-    lv=await E("Studio.level()"); m=await E("__meas(400)")
-    check('paused: the level falls to nothing', lv<1e-4 and m['tap']<1e-4, f'{lv:.5f} {m}')
+    ld=await E("Studio.debug().loud"); m=await E("__meas(400)")
+    check('paused: the level falls to nothing', (ld['rmsL'] is None or ld['rmsL']<-90) and m['tap']<1e-4, f"{ld['rmsL']} {m}")
     check('song info says paused', not (await E("StudioHost.info().playing")))
     await E("Player.toggle()"); await pg.wait_for_timeout(700)
-    check('playing again: it moves again', (await E("__peak()"))[0]>0.005)
+    check('playing again: it moves again', (await E("__lufs(900)"))>-60)
 
     print('-- volume bar with the sound path')
     m1=await E("__meas()")
@@ -129,15 +157,18 @@ async def computer(p, br):
     check('…and hides after 3 s still', await E("document.querySelector('#studio').classList.contains('still') && getComputedStyle(document.querySelector('#studio')).cursor==='none'"))
     await pg.mouse.move(620,420); await pg.wait_for_timeout(200)
     check('moving shows it again', not await E("document.querySelector('#studio').classList.contains('still')"))
-    fr=await E("Studio.frames()")
+    fr=await E("Studio.debug().frames"); await E("__rafCount()")
     await pg.keyboard.press('Escape'); await pg.wait_for_timeout(500)
     check('Esc closes Studio', await E("!document.querySelector('#studio') && !document.documentElement.classList.contains('studio-on') && !document.fullscreenElement"))
-    check('the display was told to close (stops drawing)', await E("Studio.frames()")==0 and fr>0)
+    dbg=await E("Studio.debug()"); await E("window.__rafN=0"); await pg.wait_for_timeout(1000); raf=await E("window.__rafN")
+    check('the display was told to close: no animation frame runs any more, its tap is taken apart', fr>0 and not dbg['open'] and dbg['frames']==0 and dbg['how'] is None and raf==0
+          and await E("Studio.debug().frames")==0, f"requestAnimationFrame calls in the second after closing: {raf}, frames {dbg['frames']}, tap {dbg['how']}")
     check('the wake lock was let go', await E("window.__wakeOff")>=1)
     check('Now Playing is still open under it (Esc didn\'t also close it)', await E("!document.querySelector('#np').hidden"))
     check('the music plays on through the sound path', await E("!Player.audio.paused && MareAudio.on && MareAudio.ctx.state==='running'") and (await E("__meas()"))['out']>0.01)
 
     print('-- after closing: next, previous, seek, quality')
+    get('__real?0')   # back to the mock's 8 s songs (the crossfade below jumps near their end)
     i0=await E("Player.index"); await E("Player.next()")
     await pg.wait_for_function(f"Player.index==={i0+1} && !Player.audio.paused && Player.pos()>0.3", timeout=8000)
     m=await E("__meas()"); g=await E("__gains()")
@@ -209,13 +240,13 @@ async def computer(p, br):
     print('-- open again: the S key, the menu, the close button')
     await play(['so1_1','so1_2'])
     await pg.keyboard.press('s'); await pg.wait_for_selector('#studio'); await pg.wait_for_timeout(1200)
-    check('S opens Studio again (same sound path), the meters move', await E("Studio.frames()>5 && Player.els.every(e=>e._gain)") and (await E("__peak()"))[0]>0.005)
+    check('S opens Studio again (same sound path), the meters move', await E("Studio.debug().frames>5 && Player.els.every(e=>e._gain)") and (await E("__lufs(900)"))>-60)
     await pg.keyboard.press('s'); await pg.wait_for_timeout(400)
     check('S closes it', await E("!document.querySelector('#studio')"))
     await E("UI.closeNP && UI.closeNP()"); await pg.wait_for_timeout(500)
     await pg.click('.player .p-now', button='right', force=True); await pg.wait_for_timeout(300)
     await pg.click('#menu [data-mi=studio]'); await pg.wait_for_selector('#studio'); await pg.wait_for_timeout(1000)
-    check('"Studio" in the song menu opens it', await E("Studio.frames()>5"))
+    check('"Studio" in the song menu opens it', await E("Studio.debug().frames>5"))
     await pg.mouse.move(700,300); await pg.wait_for_timeout(200)
     await pg.click('.studio-close'); await pg.wait_for_timeout(400)
     check('the close button closes it', await E("!document.querySelector('#studio') && !Player.audio.paused"))
@@ -244,6 +275,7 @@ async def phoneish(p, br, kind):
     await E("UI.closeNP()"); await pg.wait_for_timeout(500)
     await pg.keyboard.press('s'); await E("actions.studio()"); await pg.wait_for_timeout(500)
     check(f'{kind}: neither S nor the action opens it; no sound path is ever made', await E("!document.querySelector('#studio') && !MareAudio.ctx && Player.els.every(e=>!e._gain) && window.__wake===0"))
+    check(f'{kind}: the display is never even fetched', await E("!window.Studio && !performance.getEntriesByType('resource').some(e=>/studio-display/.test(e.name))"))
     await ctx.close()
 
 async def main():

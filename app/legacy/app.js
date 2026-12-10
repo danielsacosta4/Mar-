@@ -1,6 +1,6 @@
 "use strict";
 var _a, _b;
-window.MARE_VERSION = "1.9.2";
+window.MARE_VERSION = "1.10.0";
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const esc = (s) => String(s != null ? s : "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);

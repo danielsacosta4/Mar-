@@ -128,7 +128,7 @@ const StudioHost = {
   },
   // Opened from a click or a key (both count as the listener's own action, which sound and full screen need).
   open() {
-    var _a2, _b, _c;
+    var _a2, _b;
     if (this.box || !this.available()) return;
     const ready = MareAudio.begin();
     const box = document.createElement("div");
@@ -141,16 +141,22 @@ const StudioHost = {
     this.box = box;
     this.fs = false;
     document.documentElement.classList.add("studio-on");
-    try {
-      const p = box.requestFullscreen ? box.requestFullscreen({ navigationUI: "hide" }) : (_a2 = box.webkitRequestFullscreen) == null ? void 0 : _a2.call(box);
-      (_b = p == null ? void 0 : p.catch) == null ? void 0 : _b.call(p, () => {
-      });
-    } catch {
-    }
+    const full = () => {
+      var _a3, _b2;
+      if (this.box !== box) return;
+      try {
+        const p = box.requestFullscreen ? box.requestFullscreen({ navigationUI: "hide" }) : (_a3 = box.webkitRequestFullscreen) == null ? void 0 : _a3.call(box);
+        (_b2 = p == null ? void 0 : p.catch) == null ? void 0 : _b2.call(p, () => {
+        });
+      } catch {
+      }
+    };
+    if (((_a2 = MareAudio.ctx) == null ? void 0 : _a2.state) === "running") full();
+    else Promise.race([ready, new Promise((r) => setTimeout(r, 800))]).then(full);
     box.addEventListener("mousemove", () => this.moved());
     this.moved();
     this.wake();
-    if ((_c = window.Atlas) == null ? void 0 : _c.spin) {
+    if ((_b = window.Atlas) == null ? void 0 : _b.spin) {
       this.atlasSpin = true;
       Atlas.spin = false;
     }
@@ -267,32 +273,50 @@ const StudioHost = {
   },
   // The playing song, for the display. Kept cheap: the parts that don't change are worked out once per song.
   info() {
+    var _a2;
     const s = Player.current();
     if (!s) return null;
-    if (this.song !== s) {
+    const pos = Player.pos();
+    if (this.song !== s || this.idx !== Player.index || pos < this.lastPos - 5 && pos < 3) {
       this.song = s;
-      this.tint = null;
+      this.idx = Player.index;
+      this.seq = (this.seq || 0) + 1;
       this.cover = s.coverArt ? API.cover(s.coverArt, 600) : "";
-      if (this.cover) extractTint(this.cover).then((rgb) => {
-        if (this.song === s && rgb) this.tint = "#" + rgb.map((x) => x.toString(16).padStart(2, "0")).join("");
-      });
+      this.tint = this.tintOf(this.cover, () => this.song === s);
+      const n = Player.queue[Player.index + 1];
+      this.nextCover = (n == null ? void 0 : n.coverArt) ? API.cover(n.coverArt, 600) : "";
+      if (this.nextCover) this.tintOf(this.nextCover, () => false);
     }
-    const q = $(".p-quality");
+    this.lastPos = pos;
+    const q = $(".p-quality"), tg = (_a2 = s.replayGain) == null ? void 0 : _a2.trackGain, lv = Player.gainFor ? Player.gainFor(Player.audio) : 1;
     return {
       id: s.id,
+      seq: this.seq,
       title: s.title || "",
       artist: s.artist || "",
       album: s.album || "",
       year: s.year || null,
       dur: Player.dur(),
-      pos: Player.pos(),
+      pos,
       playing: !Player.audio.paused,
       quality: q && !q.hidden ? q.textContent.trim() : "",
       bits: s.bitDepth || null,
       rate: s.samplingRate || null,
       tint: this.tint,
-      cover: this.cover
+      cover: this.cover,
+      nextCover: this.nextCover,
+      lufs: isFinite(tg) && lv > 0 ? -18 - tg + 20 * Math.log10(lv) : void 0
     };
+  },
+  // The album colour as '#rrggbb': at once when it is already known, else when worked out (set() then stores it).
+  tintOf(src, still) {
+    const hex = (rgb) => rgb && "#" + rgb.map((x) => x.toString(16).padStart(2, "0")).join("");
+    if (!src) return null;
+    if (tintCache.has(src)) return hex(tintCache.get(src));
+    extractTint(src).then((rgb) => {
+      if (still() && rgb) this.tint = hex(rgb);
+    });
+    return null;
   }
 };
 document.addEventListener("fullscreenchange", () => {

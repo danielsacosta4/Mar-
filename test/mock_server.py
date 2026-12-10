@@ -494,4 +494,15 @@ def do_GET3(s):
         while STATE.get('hangapi'): time.sleep(0.2)
     return _get3(s)
 H.do_GET=do_GET3
+# 1.10: /__studio-burn = Maré's page plus test/studio_burn.js, which signs in, plays and opens Studio by itself (for the
+# Studio design's burn-in checker, which loads one address and drives the songs through window.__studio.newSong).
+_get4=H.do_GET
+def do_GET4(s):
+    u=urlparse(s.path)
+    if u.path in ('/__studio-burn','/__studio-burn.js'):
+        if u.path.endswith('.js'): b=open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'studio_burn.js'),'rb').read(); ct='text/javascript'
+        else: b=open(os.path.join(ROOT,'index.html')).read().replace('</body>','<script src="/__studio-burn.js"></script>\n</body>').encode(); ct='text/html; charset=utf-8'
+        s.send_response(200); s.send_header('Content-Type',ct); s.send_header('Cache-Control','no-cache'); s.send_header('Content-Length',str(len(b))); s.end_headers(); return s.wfile.write(b)
+    return _get4(s)
+H.do_GET=do_GET4
 ThreadingHTTPServer(('127.0.0.1',int(os.environ.get('MARE_MOCK_PORT','8765'))),H).serve_forever()

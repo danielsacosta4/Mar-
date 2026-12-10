@@ -1,7 +1,8 @@
 /* Maré 1.10: Studio, the full-screen meters to leave running on a big screen while music plays (computers only).
    This file is Maré's side: the sound path the meters listen to (MareAudio), opening and closing the full-screen
-   page, keeping the screen awake, and the playing song's details. The display itself (needles, loudness, spectrum…)
-   is a separate bundle, studio-display.js + studio-display.css, fetched the first time Studio is opened.
+   page, keeping the screen awake, and the playing song's details. The display itself (one large instrument per song,
+   loudness, true peak, correlation…) is a separate bundle, studio-display.js + studio-display.css, GENERATED from the
+   Studio design by build/studio.py and fetched the first time Studio is opened.
 
    The display bundle defines window.Studio:
 
@@ -11,17 +12,22 @@
               node = an AudioNode carrying the music after crossfade, volume levelling (ReplayGain) and the sleep
                      timer's fade, but BEFORE the listener's volume; stereo (2 channels, 'speakers'). It is a branch
                      made for this opening only: connect it to analysers / worklets freely, and disconnect it
-                     (node.disconnect()) on close. Never connect anything to ctx.destination (it would be heard).
-       info   () => songInfo or null (nothing in the queue). Cheap: call it every frame if needed.
-              songInfo = { id, title, artist, album, year, dur, pos, playing, quality, bits, rate, tint, cover }
+                     (node.disconnect()) on close. Never connect anything audible to ctx.destination.
+       info   () => songInfo or null (nothing in the queue). Cheap: called every frame.
+              songInfo = { id, seq, title, artist, album, year, dur, pos, playing, quality, bits, rate, tint, cover,
+                           nextCover, lufs }
+                seq        changes whenever a song starts (also the same song again: repeat, twice in the queue)
                 dur / pos  seconds (Player.dur() / Player.pos(): right for converted streams too)
                 playing    true while the music plays
                 quality    the player bar's label, e.g. 'FLAC 24/96' or 'Opus 128 · from FLAC 24/96' ('' unknown)
                 bits, rate the file's bit depth and sample rate (null when Navidrome doesn't say)
                 tint       the album colour as '#rrggbb' (null until worked out, a moment after a song starts)
-                cover      the large cover URL Now Playing uses ('' without one)
+                cover      the large cover URL Now Playing uses ('' without one); nextCover the next song's (to fetch early)
+                lufs       the loudness the song should have at the node, from its ReplayGain track gain and the levelling
+                           applied (-18 LUFS reference); undefined without volume tags
        close  () => void: ask Maré to close Studio (it then calls Studio.close())
      Studio.close()    stop drawing, cancel timers / animation frames, disconnect what was connected to node.
+     Studio.busy       true during a song change (the burn-in checker doesn't sample then); Studio.debug() for tests.
 
    Sound path, made once, the first time Studio opens (inside that click: browsers only start sound on a click):
      each of Player's two players → its own gain (crossfade × levelling × sleep fade) → tap → volume → speakers
@@ -238,18 +244,33 @@ const StudioHost = {
   info() {
     const s = Player.current();
     if (!s) return null;
-    if (this.song !== s) {
-      this.song = s; this.tint = null;
+    const pos = Player.pos();
+    // seq: a new number each time a song starts, even the same one again (repeat one, or twice in a row in the queue)
+    if (this.song !== s || this.idx !== Player.index || (pos < this.lastPos - 5 && pos < 3)) {
+      this.song = s; this.idx = Player.index; this.seq = (this.seq || 0) + 1;
       this.cover = s.coverArt ? API.cover(s.coverArt, 600) : '';   // the same picture Now Playing shows
-      if (this.cover) extractTint(this.cover).then((rgb) => { if (this.song === s && rgb) this.tint = '#' + rgb.map((x) => x.toString(16).padStart(2, '0')).join(''); });
+      this.tint = this.tintOf(this.cover, () => this.song === s);
+      const n = Player.queue[Player.index + 1];
+      this.nextCover = n?.coverArt ? API.cover(n.coverArt, 600) : '';
+      if (this.nextCover) this.tintOf(this.nextCover, () => false);   // worked out ahead, so the next song starts with it
     }
-    const q = $('.p-quality');
+    this.lastPos = pos;
+    const q = $('.p-quality'), tg = s.replayGain?.trackGain, lv = Player.gainFor ? Player.gainFor(Player.audio) : 1;
     return {
-      id: s.id, title: s.title || '', artist: s.artist || '', album: s.album || '', year: s.year || null,
-      dur: Player.dur(), pos: Player.pos(), playing: !Player.audio.paused,
+      id: s.id, seq: this.seq, title: s.title || '', artist: s.artist || '', album: s.album || '', year: s.year || null,
+      dur: Player.dur(), pos, playing: !Player.audio.paused,
       quality: q && !q.hidden ? q.textContent.trim() : '',
-      bits: s.bitDepth || null, rate: s.samplingRate || null, tint: this.tint, cover: this.cover,
+      bits: s.bitDepth || null, rate: s.samplingRate || null, tint: this.tint, cover: this.cover, nextCover: this.nextCover,
+      lufs: isFinite(tg) && lv > 0 ? -18 - tg + 20 * Math.log10(lv) : undefined,
     };
+  },
+  // The album colour as '#rrggbb': at once when it is already known, else when worked out (set() then stores it).
+  tintOf(src, still) {
+    const hex = (rgb) => rgb && '#' + rgb.map((x) => x.toString(16).padStart(2, '0')).join('');
+    if (!src) return null;
+    if (tintCache.has(src)) return hex(tintCache.get(src));
+    extractTint(src).then((rgb) => { if (still() && rgb) this.tint = hex(rgb); });
+    return null;
   },
 };
 
