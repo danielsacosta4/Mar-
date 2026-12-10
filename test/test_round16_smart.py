@@ -112,6 +112,8 @@ async def main():
                     if kind=='forgotten':
                         notes=await pg.eval_on_selector_all('#smart-body .track .t-plays', "e=>e.map(x=>x.textContent)")
                         check(len(notes)==len(got) and notes[0].strip(' ·')=='never played' and any('last played' in n for n in notes), f'forgotten: rows say when last played ({notes[0].strip()} … {notes[-1].strip()})')
+                        first=await pg.evaluate("[...document.querySelectorAll('#smart-body .track .t-sub')].every(x=>x.firstChild?.classList?.contains('t-plays'))")
+                        check(first, 'forgotten: the note comes before the artist (a narrow line cuts the artist, not the note)')
                     if kind=='top':
                         meta=await pg.text_content('#smart-meta')
                         check('Navidrome' in meta and 'ListenBrainz' in meta, f'top without ListenBrainz: says the counts are Navidrome\'s ({meta[:70]}…)')
@@ -119,6 +121,23 @@ async def main():
                     await play_check(pg, kind, want, kind)
                 await pg.screenshot(path=f'{SP}/r16-{kind}-desktop-{scheme}.png')
             if scheme=='light':
+                # a week-old catalog: a favourite it calls forgotten was played since (the server knows): not listed
+                fresh=[x['id'] for x in SONGS if (x.get('userRating') or 0)>=4 and not x.get('starred') and x['id'] not in EXP_FORGOTTEN]
+                if fresh:
+                    await pg.evaluate("(id)=>{ const d=store.get('catalog'); const e=d.rated.find(x=>x.id===id); if(e){ e.played='2023-01-01T00:00:00Z'; e.playCount=1; } store.set('catalog',d); }", fresh[0])
+                    await pg.reload(); await pg.wait_for_selector('#app'); await open_page(pg, 'forgotten')
+                    got=await listed(pg, 'forgotten')
+                    check(got==EXP_FORGOTTEN, f'forgotten: a song the catalog says is forgotten but the server says was played lately is left out ({fresh[0]})')
+                else: check(False, 'forgotten: the mock has a 4-5 star song played lately (for the stale catalog check)')
+                # a list that doesn't exist (not even Object's own "constructor")
+                await pg.goto(B+'#/smart/constructor'); await pg.wait_for_timeout(500)
+                check(await pg.evaluate("document.querySelector('#main .empty h3')?.textContent")=='There is no such list', '#/smart/constructor: "There is no such list"')
+                # ListenBrainz connected but no plays this year: Navidrome's counts, and no "connect ListenBrainz"
+                await pg.evaluate("localStorage.setItem('mare.lb', JSON.stringify({user:'modren12',token:'good'}))")
+                await pg.evaluate("(()=>{ const t=Discover.topSongsWithPlays; Discover.topSongsWithPlays=async()=>[]; Smart.cache.delete('top'); window.__restore=()=>{Discover.topSongsWithPlays=t}; })()")
+                await open_page(pg, 'top'); meta=await pg.text_content('#smart-meta')
+                check('Navidrome' in meta and 'connect ListenBrainz' not in meta, f'top, ListenBrainz connected but empty: {meta[:90]}…')
+                await pg.evaluate("window.__restore(); Smart.cache.delete('top'); localStorage.removeItem('mare.lb')")
                 # an empty list says so in a friendly line, and Play/Shuffle are off
                 await pg.evaluate("Smart.cache.set('added',{at:Date.now(),p:Promise.resolve({albums:[]})})")
                 await open_page(pg, 'added')
@@ -129,7 +148,7 @@ async def main():
                 await pg.evaluate("localStorage.setItem('mare.lb', JSON.stringify({user:'modren12',token:'good'}))")
                 await pg.reload(); await pg.wait_for_selector('#app'); await open_page(pg, 'top')
                 got=await listed(pg, 'top'); meta=await pg.text_content('#smart-meta')
-                notes=await pg.eval_on_selector_all('#smart-body .track .t-plays', "e=>e.map(x=>x.textContent.replace(/^ · /,''))")
+                notes=await pg.eval_on_selector_all('#smart-body .track .t-plays', "e=>e.map(x=>x.textContent.replace(/^ · | · $/g,''))")
                 check(got==EXP_TOP_LB, f'top with ListenBrainz: lists its {len(got)} songs (expected {len(EXP_TOP_LB)})')
                 check('ListenBrainz' in meta and 'Navidrome' not in meta and notes and all(n=='5 plays this year' for n in notes), f'top with ListenBrainz: rows say "{notes[0] if notes else "?"}"')
                 await play_check(pg, 'top', EXP_TOP_LB, 'top (ListenBrainz)')

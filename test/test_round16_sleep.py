@@ -88,8 +88,10 @@ async def run(p, br, kind):
     check('it sits between the times without touching them', lay[0]>=6 and lay[1]>=6, str(lay))
     if mobile:
         hit=await E("""(()=>{const e=document.querySelector('#np .np-sleep'), r=e.getBoundingClientRect(), x=r.left+r.width/2, y=r.top+r.height/2;
-            return [[0,-21],[0,21],[-r.width/2-1,0],[r.width/2+1,0]].every(([dx,dy])=>document.elementFromPoint(x+dx,y+dy)?.closest('.np-sleep')===e)})()""")
-        check('in Now Playing it is a 44 px place to tap', hit)
+            return [[0,-11],[0,17],[-r.width/2-1,0],[r.width/2+1,0]].every(([dx,dy])=>document.elementFromPoint(x+dx,y+dy)?.closest('.np-sleep')===e)})()""")
+        check('in Now Playing it is a taller place to tap (between the progress bar and the buttons)', hit)
+        up=await E("""(()=>{const e=document.querySelector('#np .np-sleep'), r=e.getBoundingClientRect(); return document.elementFromPoint(r.left+r.width/2, r.top-6)?.closest('.np-sleep')!==e})()""")
+        check('…and it does not reach up into the progress bar', up)
         await pg.screenshot(path=f'{SP}/r16-phone-np-light.png')
         await pg.emulate_media(color_scheme='dark'); await pg.wait_for_timeout(300)
         await pg.screenshot(path=f'{SP}/r16-phone-np-dark.png')
@@ -105,8 +107,10 @@ async def run(p, br, kind):
     await close_menu(); await E("UI.closeNP()"); await pg.wait_for_timeout(500)
     if mobile:
         hit=await E("""(()=>{const e=document.querySelector('.mini-sleep'), r=e.getBoundingClientRect(), x=r.left+r.width/2, y=r.top+r.height/2;
-            return [r.width>0, [[0,-21],[0,21],[-21,0],[21,0]].every(([dx,dy])=>document.elementFromPoint(x+dx,y+dy)?.closest('.mini-sleep')===e)]})()""")
-        check('the mini player\'s moon is a 44 px place to tap', all(hit), str(hit))
+            const a=document.querySelector('.p-now .p-art').getBoundingClientRect(), t=document.querySelector('.p-now .p-title').getBoundingClientRect();
+            return [r.width>0, [[0,-19],[0,17],[-20,0],[20,0]].every(([dx,dy])=>document.elementFromPoint(x+dx,y+dy)?.closest('.mini-sleep')===e),
+              r.left<a.right && r.right>a.right-16 && r.top<a.bottom, r.right<=t.left+2]})()""")
+        check('the mini player\'s moon sits on the cover\'s corner, a 40 px place to tap, clear of the title', all(hit), str(hit))
         await pg.click('.mini-sleep'); await pg.wait_for_timeout(300)
         k=await menu_keys(); check('…and opens the sleep menu', 'sl-off' in k, str(k))
         await pg.screenshot(path=f'{SP}/r16-phone-menu-light.png')
@@ -166,7 +170,9 @@ async def run(p, br, kind):
     lg=await log(3); check('logged', any('sleep timer: stopped at the end of the song' in x for x in lg), str(lg))
     check('toast', await toast()=='Sleep timer: music paused')
     await pg.wait_for_timeout(1500); check('…and stays paused', await E("Player.audio.paused && Player.index===3"))
-    await E("Player.toggle()"); await pg.wait_for_timeout(1500)
+    await E("Player.toggle()")
+    try: await pg.wait_for_function("!Player.audio.paused && Player.index===3 && Player.pos()>0.3", timeout=6000)
+    except Exception: pass
     check('play carries on from that next song', await E("!Player.audio.paused && Player.index===3 && Player.pos()>0.3"))
     await E("clearInterval(window.__pw)")
 
@@ -183,6 +189,46 @@ async def run(p, br, kind):
     st=await E("({i:Player.index, paused:Player.audio.paused, pos:Player.pos(), mode:Sleep.mode, al:Player.current().albumId})")
     check('at the end of the album: the next album\'s first song is loaded and paused', st['i']==8 and st['paused'] and st['pos']<1 and st['al']=='al2' and st['mode'] is None, str(st))
     lg=await log(2); check('logged', any('end of the album' in x for x in lg), str(lg))
+
+    print('-- end of this album with Repeat All (a queue of that one album)')
+    await play('al1', 7)
+    await E("Player.repeat='all'; UI.syncPlayer(); Sleep.set('album')")
+    await E("Player.seek(Player.dur()-3.5)"); await wait_change(7)
+    await pg.wait_for_timeout(1500)
+    st=await E("({i:Player.index, paused:Player.audio.paused, pos:Player.pos(), mode:Sleep.mode})")
+    check('stops at the end of the album instead of starting it again (song 1 loaded and paused)', st['i']==0 and st['paused'] and st['pos']<1 and st['mode'] is None, str(st))
+    await E("Player.repeat='off'; UI.syncPlayer()")
+
+    print('-- end of this album with Repeat One')
+    await play('al1', 1)
+    await E("Player.repeat='one'; UI.syncPlayer(); Sleep.set('album')")
+    await E("Player.seek(Player.dur()-3)"); await pg.wait_for_function("Player.audio.paused", timeout=12000); await pg.wait_for_timeout(1500)
+    st=await E("({i:Player.index, paused:Player.audio.paused, pos:Player.pos(), mode:Sleep.mode})")
+    check('stops at the end of that song (Repeat One: the album never ends)', st['i']==1 and st['paused'] and st['pos']<1 and st['mode'] is None, str(st))
+    await E("Player.repeat='off'; UI.syncPlayer()")
+
+    print('-- minutes: the time ran out unseen while paused (computer asleep)')
+    await play('al1', 2)
+    await E("Sleep.set(15)"); await E("Player.toggle()"); await pg.wait_for_timeout(1300)   # the timer's check sees it paused
+    await E("clearTimeout(Sleep._t); Sleep.at=Date.now()-60000")                           # ...then the page sleeps past the time
+    await E("Player.toggle()"); await pg.wait_for_timeout(2000)
+    try: await pg.wait_for_function("!Player.audio.paused && Player.pos()>0.3", timeout=6000)
+    except Exception: pass
+    check('the next play keeps playing, and the timer is gone', await E("!Player.audio.paused && Sleep.mode===null"), str(await log(2)))
+
+    print('-- minutes: a recovery on its way when the timer stops the music')
+    await E("Sleep.set(15); Sleep.at=Date.now()+1500; Sleep.loop()"); await pg.wait_for_function("Player.audio.paused", timeout=9000)
+    i0=await E("Player.index")
+    await E("Player.next(true, 'skipped after error')"); await pg.wait_for_timeout(1500)
+    check('a skip after an error that arrives just after the stop starts nothing', await E(f"Player.audio.paused && Player.index==={i0}"), str(await log(2)))
+    await E("Player.toggle()")
+    try: await pg.wait_for_function("!Player.audio.paused && Player.pos()>0.1", timeout=6000)
+    except Exception: pass
+    check('the listener\'s play still works', await E("!Player.audio.paused"))
+    await E("Player.next(true, 'test')")
+    try: await pg.wait_for_function(f"!Player.audio.paused && Player.index==={i0}+1", timeout=6000)
+    except Exception: pass
+    check('…and after it, songs move on as usual', await E(f"!Player.audio.paused && Player.index==={i0}+1"))
 
     print('-- end of this song with Repeat One')
     await play('al1', 1)

@@ -100,7 +100,7 @@ const Match = {
       store.set('m.' + k, { t: Date.now(), id: s ? s.id : null });
       this.mem.set(k, s);
       return s;
-    }).catch(() => null);
+    }).catch(() => { this.mem.delete(k); this.failedAt = Date.now(); return null; });   // couldn't ask (offline): not "not in the library", ask again next time
     this.mem.set(k, p);
     return p;
   },
@@ -580,9 +580,10 @@ async function lbPlaylistSongs(mbid) {
 
 /* Settings page */
 View.settings = async (main) => {
-  const c = LB.cfg();
+  const c = LB.cfg(), route = UI.route;
   let server = '';
   try { const r = await API.call('ping'); server = `${r.type ? r.type[0].toUpperCase() + r.type.slice(1) : 'Server'} ${r.serverVersion || ''}`.trim(); } catch { /* ignore */ }
+  if (UI.route !== route) return;   // another page was opened meanwhile
   main.innerHTML = `<h1 class="page-title">Settings</h1>
     <section class="settings">
       <div class="set-row"><div><h3>ListenBrainz</h3>

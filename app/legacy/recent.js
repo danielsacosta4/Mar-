@@ -33,6 +33,43 @@ const Recent = {
     }
     return out.slice(0, this.MAX);
   },
+  // The songs the page showed last time, kept on this device (localStorage mare.recentSongs, a week): opening the page
+  // again finds them without asking the server for each one. Plays and favourites are left out (they change; the server
+  // leaves them out when there are none, so an old value would stick).
+  KEEP: [
+    "id",
+    "title",
+    "artist",
+    "artistId",
+    "album",
+    "albumId",
+    "coverArt",
+    "duration",
+    "track",
+    "discNumber",
+    "year",
+    "genre",
+    "suffix",
+    "bitRate",
+    "bitDepth",
+    "samplingRate",
+    "replayGain",
+    "musicBrainzId"
+  ],
+  remembered() {
+    const d = store.get("recentSongs");
+    if (!d || Date.now() - d.t > 7 * 864e5) return;
+    register((d.songs || []).filter((x) => (x == null ? void 0 : x.id) && !Songs.has(x.id)));
+  },
+  remember(songs) {
+    const seen = /* @__PURE__ */ new Set(), out = [];
+    for (const x of songs) {
+      if (seen.has(x.id)) continue;
+      seen.add(x.id);
+      out.push(Object.fromEntries(this.KEEP.filter((k) => x[k] != null).map((k) => [k, x[k]])));
+    }
+    store.set("recentSongs", { t: Date.now(), songs: out });
+  },
   group(at) {
     if (at >= this.dayStart(0)) return "Today";
     if (at >= this.dayStart(1)) return "Yesterday";
@@ -62,7 +99,8 @@ View.recent = async (main) => {
       const rows = Recent.fold(listens);
       const uniq = [...new Map(rows.map((r) => [r.key, r])).values()];
       if (uniq.length) note("Finding ".concat(plural(uniq.length, "song"), " in your library\u2026"));
-      const found = /* @__PURE__ */ new Map();
+      const found = /* @__PURE__ */ new Map(), t0 = Date.now();
+      Recent.remembered();
       const hits = await Match.many(uniq, { onProgress: (d, n) => {
         if (here() && n > 8) note("Finding ".concat(plural(n, "song"), " in your library\u2026 ").concat(d, " of ").concat(n));
       } });
@@ -70,12 +108,14 @@ View.recent = async (main) => {
       if (!here()) return;
       const shown = rows.filter((r) => found.get(r.key)).map((r) => ({ ...r, song: found.get(r.key), group: Recent.group(r.at) }));
       const missing = rows.filter((r) => !found.get(r.key)).reduce((t, r) => t + r.times, 0);
-      const missNote = missing ? " ".concat(missing === 1 ? "1 play of a song" : "".concat(missing, " plays of songs"), " not in your library ").concat(missing === 1 ? "isn't" : "aren't", " shown.") : "";
+      const shaky = (Match.failedAt || 0) >= t0;
+      const missNote = !missing ? "" : shaky ? " Your server didn't answer for some songs, so they aren't shown." : " ".concat(missing === 1 ? "1 play of a song" : "".concat(missing, " plays of songs"), " not in your library ").concat(missing === 1 ? "isn't" : "aren't", " shown.");
       if (shown.length) {
+        Recent.remember(shown.map((r) => r.song));
         Recent.draw(main, shown, "Your last ".concat(Recent.DAYS, " days, from ListenBrainz.").concat(missNote));
         return;
       }
-      why = listens.length ? "None of the songs you played this week are in your library.".concat(missNote) : "ListenBrainz has no plays from you this week.";
+      why = !listens.length ? "ListenBrainz has no plays from you this week." : shaky ? "Couldn't reach your server to find this week's songs in your library." : "None of the songs you played this week are in your library.".concat(missNote);
     } catch (e) {
       if (!here()) return;
       why = "Couldn't read ListenBrainz (".concat(e.message || e, ").");
@@ -114,7 +154,7 @@ Recent.draw = (main, shown, text) => {
     const sub = $(".t-sub", row);
     if (!sub) return;
     (_a2 = $(".t-plays", sub)) == null ? void 0 : _a2.remove();
-    sub.insertAdjacentHTML("afterbegin", '<span class="t-when">'.concat(esc(Recent.when(r.at, r.group)), "</span>").concat(r.times > 1 ? '<span class="t-times"> \xB7 played '.concat(r.times, " times</span>") : "", '<span class="t-dot"> \xB7 </span>'));
+    sub.insertAdjacentHTML("afterbegin", '<span class="t-when">'.concat(esc(Recent.when(r.at, r.group)), "</span>").concat(r.times > 1 ? '<span class="t-times" aria-label="played '.concat(r.times, ' times"> \xB7 <span class="tt-long">played ').concat(r.times, ' times</span><span class="tt-short">\xD7').concat(r.times, "</span></span>") : "", '<span class="t-dot"> \xB7 </span>'));
   });
   markPlaying();
 };
@@ -142,7 +182,7 @@ actions["recent-play"] = (el) => {
       return ((_a = $("h2", x)) == null ? void 0 : _a.textContent) === "Recently Played";
     });
     const all = h && $(":scope > a", h);
-    if (all && !$('[href="#/recent"]', h)) all.outerHTML = '<span class="head-links"><a href="#/recent">Song by song</a>'.concat(all.outerHTML, "</span>");
+    if (all && !$('[href="#/recent"]', h)) all.outerHTML = '<span class="head-links"><a href="#/recent"><span class="hl-long">Song by song</span><span class="hl-short">Songs</span></a>'.concat(all.outerHTML, "</span>");
     return out;
   };
 }

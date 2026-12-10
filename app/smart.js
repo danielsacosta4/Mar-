@@ -32,11 +32,15 @@ const Smart = {
       title: 'Your Year on Repeat', sub: 'Your most played songs this year',
       about: 'Your most played songs this year, from ListenBrainz.',
       aboutNd: 'Your most played songs, from Navidrome\'s play counts (all time: connect ListenBrainz in Settings to make it this year\'s).',
+      aboutNdLb: 'Your most played songs, from Navidrome\'s play counts (all time: ListenBrainz has no plays from you this year yet).',
       empty: ['Nothing on repeat yet.', 'Play some music and your most played songs will show up here.'],
       count: (n, d) => n ? `Your ${n} most played songs${d?.source === 'lb' ? ' this year' : ''}` : 'Nothing on repeat yet',
     },
   },
   cache: new Map(),          // kind -> { at, p }
+
+  // Only the four kinds ("#/smart/constructor" is not a list).
+  infoFor(kind) { return this.KINDS.includes(kind) ? this.info[kind] : null; },
 
   get(kind) {
     const hit = this.cache.get(kind);
@@ -65,9 +69,9 @@ const Smart = {
     const since = Date.now() - 30 * this.DAY, out = [];
     for (let off = 0; off < 10000; off += 100) {
       const page = await albums('newest', 100, off);
-      const fresh = page.filter((a) => a.created && Date.parse(a.created) >= since);
-      out.push(...fresh);
-      if (page.length < 100 || fresh.length < page.length) break;
+      out.push(...page.filter((a) => a.created && Date.parse(a.created) >= since));
+      // Newest first, so the first album older than a month ends it (one without a date doesn't).
+      if (page.length < 100 || page.some((a) => a.created && Date.parse(a.created) < since)) break;
     }
     return { albums: out.sort(this.newestFirst) };
   },
@@ -75,7 +79,8 @@ const Smart = {
 
   // Hearted songs come from Navidrome as they are now; rated ones from the Catalog (read once a week or after a scan).
   // Navidrome leaves out playCount and played for a song never played. A catalog entry without playCount comes from a
-  // catalog read before 1.9.2, which didn't keep plays: left out until the catalog is read again.
+  // catalog read before 1.9.2, which didn't keep plays: left out until the catalog is read again. The catalog's plays
+  // can be a week old, so the songs it calls forgotten are asked about again (once per visit: then they are live).
   async forgotten() {
     const cut = Date.now() - 182 * this.DAY;
     const [starred, cat] = await Promise.all([
@@ -88,8 +93,23 @@ const Smart = {
     // A song already had from Navidrome during this visit (Subsonic songs carry isDir) is fresher than the catalog's copy.
     for (const [id, s] of by) { const live = Songs.get(id); if (live && 'isDir' in live && !('isDir' in s)) by.set(id, live); }
     const when = (s) => (s.played ? Date.parse(s.played) || 0 : 0);
-    const songs = [...by.values()]
-      .filter((s) => (s.starred || s.userRating >= 4) && (s.played ? when(s) < cut : !s.playCount))
+    const keep = (s) => s && (s.starred || s.userRating >= 4) && (s.played ? when(s) < cut : !s.playCount);
+    let list = [...by.values()].filter(keep);
+    const old = list.filter((s) => !('isDir' in s));
+    if (old.length) {
+      const fresh = new Map();
+      let i = 0;
+      const ask = async () => {
+        while (i < old.length) {
+          const s = old[i++];
+          // Gone from the library (70 = not found): dropped. Any other failure: the catalog's copy stays.
+          fresh.set(s.id, await API.call('getSong', { id: s.id }).then((r) => register([r.song])[0], (e) => (e.code === 70 ? null : s)));
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(6, old.length) }, ask));
+      list = list.map((s) => (fresh.has(s.id) ? fresh.get(s.id) : s)).filter(keep);
+    }
+    const songs = list
       .sort((a, b) => when(a) - when(b) || String(a.artist || '').localeCompare(String(b.artist || ''))
         || String(a.album || '').localeCompare(String(b.album || '')) || (a.discNumber || 1) - (b.discNumber || 1) || (a.track || 0) - (b.track || 0));
     return { songs: register(songs), partial: !cat };
@@ -109,7 +129,7 @@ const Smart = {
 
   /* ---------- playing ---------- */
   async play(kind, shuffle) {
-    if (!this.info[kind]) return;
+    if (!this.infoFor(kind)) return;
     const d = await this.get(kind);
     let songs = d.songs || [];
     if (d.albums) {
@@ -148,19 +168,21 @@ const Smart = {
         <span class="mix-sub">${esc(this.info[k].sub)}</span>
       </a>`).join('')}</div></section>`;
   },
-  fillCard(main, kind) {
+  // used: covers already giving a tile its colour, so two tiles side by side don't take the same one.
+  fillCard(main, kind, used = new Set()) {
     return this.get(kind).then((d) => {
       const el = $(`.smart-mixes .mix[data-kind="${kind}"]`, main);
       if (!el?.isConnected) return;
       $('.mix-collage', el).innerHTML = this.collage(d);
       $('.mix-sub', el).textContent = this.info[kind].count(this.size(d), d);
-      const c = this.covers(d, 1)[0];
-      if (c) extractTint(API.cover(c, 300)).then((rgb) => setColour(el, rgb, 'mix'));
+      const all = this.covers(d), c = all.find((x) => !used.has(x)) || all[0];
+      if (c) { used.add(c); extractTint(API.cover(c, 300)).then((rgb) => setColour(el, rgb, 'mix')); }
     }).catch(() => {});
   },
   fillCards(main) {
     // The light ones first; the most played reads many albums (or matches ListenBrainz stats) the first time.
-    return Promise.all(['unplayed', 'added', 'forgotten'].map((k) => this.fillCard(main, k))).then(() => this.fillCard(main, 'top'));
+    const used = new Set();
+    return Promise.all(['unplayed', 'added', 'forgotten'].map((k) => this.fillCard(main, k, used))).then(() => this.fillCard(main, 'top', used));
   },
 
   // Words after the artist in each song row ("12 plays this year", "last played March 2025").
@@ -172,13 +194,15 @@ const Smart = {
       let span = $('.t-plays', sub);
       if (!t) { span?.remove(); return; }
       if (!span) { span = document.createElement('span'); span.className = 't-plays'; sub.appendChild(span); }
-      span.textContent = ' · ' + t;
+      // Before the artist, so a narrow line cuts the artist, not this.
+      span.textContent = t + ' · ';
+      if (span !== sub.firstChild) sub.insertBefore(span, sub.firstChild);
     });
   },
 };
 
 View.smart = async (main, params, kind) => {
-  const info = Smart.info[kind];
+  const info = Smart.infoFor(kind);
   if (!info) {
     main.innerHTML = '<div class="empty"><h3>There is no such list</h3><p><a href="#/library">Back to the Library</a></p></div>';
     return;
@@ -206,7 +230,7 @@ View.smart = async (main, params, kind) => {
   const n = Smart.size(d), body = $('#smart-body', main), art = $('.smart-art', main);
   art.classList.remove('skel');
   art.innerHTML = Smart.collage(d);
-  const about = kind === 'top' && d.source !== 'lb' ? info.aboutNd : info.about;
+  const about = kind === 'top' && d.source !== 'lb' ? (LB.connected() ? info.aboutNdLb : info.aboutNd) : info.about;
   const secs = (d.albums || d.songs || []).reduce((t, x) => t + (x.duration || 0), 0);
   $('#smart-meta', main).textContent = `${about} ${plural(n, isAlbums ? 'album' : 'song')}${n ? ' · ' + fmtLong(secs) : ''}.`;
   $$('[data-act^="smart-"]', main).forEach((b) => { b.disabled = !n; });
@@ -222,7 +246,7 @@ View.smart = async (main, params, kind) => {
     body.innerHTML = grid(d.albums.slice(0, MAX)) + (n > MAX ? `<p class="section-note">Showing the newest ${MAX} of ${n}.</p>` : '');
   } else {
     body.innerHTML = trackRows(d.songs, { art: true, numbers: 'index' });
-    const month = (iso) => new Date(iso).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+    const month = (iso) => new Date(iso).toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
     if (kind === 'top' && d.plays) Smart.rowNotes(body, d.songs, (s) => d.plays.has(s.id) ? `${plural(d.plays.get(s.id), 'play')} this year` : '');
     if (kind === 'forgotten') Smart.rowNotes(body, d.songs, (s) => s.played ? `last played ${month(s.played)}` : 'never played');
   }

@@ -595,6 +595,7 @@ uses `LANG=C.UTF-8` to avoid locale noise.
   POST /1/popularity/release-group, LB this_year stats lag 1.5–3 months), town coordinates (Wikidata SPARQL batch, needs a
   User-Agent), listening story (server ledger), Maré Connect (savePlayQueueByIndex + reportPlayback first; SSE service later;
   Caddy's `encode` stalls event streams and must skip /connect/*).
+  **Fixes from review and audits (same release):** sleep timer stops with Repeat All / Repeat One in album mode, ignores a time that ran out unseen while paused and any recovery already on its way (`Sleep.justStopped`); Forgotten Favourites asks Navidrome about the songs a week-old catalog calls forgotten; Recently Played remembers its songs (`mare.recentSongs`) and says when the server didn't answer; Space always plays/pauses; Settings / Your Year don't draw over a newer page; Now Playing links go through `UI.go` (no hidden NP step for Back); one growing list on the Songs page (`trackRows` `into`); phone/desktop layout fixes around the moon, quality label and narrow screens. test_round17 covers the desktop ones.
 
 ## Roadmap (agreed with the owner; each needs a plan + go-ahead first)
 

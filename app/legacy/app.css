@@ -367,6 +367,8 @@ h3 {
   display: flex;
   align-items: center;
   gap: 10px;
+  white-space: nowrap;
+  overflow: hidden;
   height: 34px;
   padding: 0 10px;
   font: 700 12.5px var(--font);
@@ -3044,8 +3046,10 @@ input[type=range]:hover::-moz-range-thumb {
 .head-links {
   display: flex;
   gap: 18px;
+  flex: none;
 }
 .head-links a {
+  white-space: nowrap;
   font: 700 11.5px var(--font);
   text-transform: uppercase;
   letter-spacing: .12em;
@@ -3322,7 +3326,7 @@ input[type=range]:hover::-moz-range-thumb {
 }
 @media (max-width: 980px) {
   :root {
-    --side-w: 200px;
+    --side-w: 220px;
   }
   .brand {
     font-size: 48px;
@@ -4545,9 +4549,20 @@ input[type=range]:hover::-moz-range-thumb {
   margin: -4px 0 -12px;
 }
 .touch .np-times .np-quality {
-  padding: 13px 0;
+  height: auto;
+  border: 0;
+  padding: 13px 7.5px;
   margin-top: -13px;
   margin-bottom: -13px;
+  line-height: 21px;
+  background:
+    linear-gradient(currentColor, currentColor) 0 13px / 100% 1.5px no-repeat,
+    linear-gradient(currentColor, currentColor) 0 calc(100% - 13px) / 100% 1.5px no-repeat,
+    linear-gradient(currentColor, currentColor) 0 13px / 1.5px calc(100% - 26px) no-repeat,
+    linear-gradient(currentColor, currentColor) 100% 13px / 1.5px calc(100% - 26px) no-repeat;
+}
+.touch .np-times .np-quality.hires {
+  background: linear-gradient(rgb(var(--on-tint)), rgb(var(--on-tint))) 0 13px / 100% calc(100% - 26px) no-repeat;
 }
 .touch .az {
   display: grid;
@@ -4599,6 +4614,21 @@ input[type=range]:hover::-moz-range-thumb {
 }
 #rp-note a {
   text-decoration: underline;
+  padding: 10px 0;
+}
+.head-links .hl-short {
+  display: none;
+}
+@media (max-width: 360px) {
+  .head-links .hl-long {
+    display: none;
+  }
+  .head-links .hl-short {
+    display: inline;
+  }
+}
+.rp-list .tt-short {
+  display: none;
 }
 .rp-skel {
   margin-top: 10px;
@@ -4626,7 +4656,23 @@ input[type=range]:hover::-moz-range-thumb {
   width: 28%;
   height: 9px;
 }
+@media (min-width: 701px) and (max-width: 980px) {
+  .tracks.with-art.rp-list .track,
+  .smart-body .tracks.with-art .track {
+    grid-template-columns: 44px minmax(0, 1fr) 30px 48px 30px;
+  }
+  .rp-list .t-album,
+  .smart-body .t-album {
+    display: none;
+  }
+}
 @media (max-width: 700px) {
+  .rp-list .tt-long {
+    display: none;
+  }
+  .rp-list .tt-short {
+    display: inline;
+  }
   .rp-head {
     margin-top: 28px;
   }
@@ -4666,10 +4712,23 @@ input[type=range]:hover::-moz-range-thumb {
 }
 .np .np-sleep {
   color: rgb(var(--on-tint));
-  margin-right: 10px;
+  margin-left: auto;
 }
 .np-times.sleeping .np-quality {
-  margin-right: auto;
+  margin-right: 10px;
+}
+.np-times.sleeping .np-sleep {
+  margin-right: 10px;
+}
+@media (max-width: 1200px) {
+  .player .p-sleep b {
+    display: none;
+  }
+}
+@media (max-width: 360px) {
+  .np .np-sleep b {
+    display: none;
+  }
 }
 .mini-sleep {
   display: none;
@@ -4690,31 +4749,38 @@ input[type=range]:hover::-moz-range-thumb {
   flex: none;
 }
 @media (max-width: 700px) {
-  .mini-sleep {
-    display: inline-grid;
-    place-items: center;
-    width: 28px;
-    height: 44px;
-    padding: 0;
-    margin-left: auto;
-    border: 0;
-    color: var(--on-strip);
+  .p-now {
     position: relative;
+  }
+  .mini-sleep {
+    display: grid;
+    place-items: center;
+    position: absolute;
+    left: 28px;
+    top: 50%;
+    margin-top: 1px;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: 1.5px solid var(--on-strip);
+    background: var(--strip);
+    color: var(--on-strip);
+    z-index: 1;
   }
   .mini-sleep b {
     display: none;
   }
   .mini-sleep svg {
-    width: 18px;
-    height: 18px;
+    width: 13px;
+    height: 13px;
   }
   .mini-sleep::after {
     content: "";
     position: absolute;
-    top: 0;
-    right: -8px;
-    bottom: 0;
-    left: -8px;
+    top: -12px;
+    right: -12px;
+    bottom: -11px;
+    left: -12px;
   }
 }
 .touch .np-sleep {
@@ -4723,9 +4789,9 @@ input[type=range]:hover::-moz-range-thumb {
 .touch .np-sleep::after {
   content: "";
   position: absolute;
-  top: -12px;
+  top: -2px;
   right: -4px;
-  bottom: -12px;
+  bottom: -8px;
   left: -4px;
 }
 .smart-mixes {
@@ -4764,6 +4830,15 @@ input[type=range]:hover::-moz-range-thumb {
   .smart-mixes .mix + .mix {
     border-top: 2px solid var(--rule);
   }
+}
+@media (min-width: 701px) and (max-width: 980px) {
+  .smart-detail {
+    grid-template-columns: 200px minmax(0, 1fr);
+    gap: 28px;
+  }
+}
+.smart-detail h1 {
+  overflow-wrap: normal;
 }
 @media (max-width: 700px) {
   .smart-body {

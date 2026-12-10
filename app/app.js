@@ -352,9 +352,13 @@ function section(title, body, link) {
 const shelf = (items, card = albumCard) => items.length ? `<div class="shelf">${items.map(card).join('')}</div>` : '';
 const grid = (items, card = albumCard) => `<div class="grid">${items.map(card).join('')}</div>`;
 
-function trackRows(songs, { art = false, album = true, numbers = 'track', discs = false, sides = false } = {}) {
-  const listId = newList(songs);
-  const list = Lists.get(listId);
+// into: the id of a list drawn before (a long page loading in steps): these songs join it, so a row plays on through
+// everything loaded and the numbers keep counting.
+function trackRows(songs, { art = false, album = true, numbers = 'track', discs = false, sides = false, into = null } = {}) {
+  const grow = !!into && Lists.has(into);
+  const listId = grow ? into : newList(songs);
+  const list = Lists.get(listId), from = grow ? list.length : 0;
+  if (grow) { list.push(...register(songs)); Lists.delete(listId); Lists.set(listId, list); }   // newest again: never dropped while in use
   const row = (s, i) => {
     const num = numbers === 'track' ? (s.track || i + 1) : i + 1;
     const lead = art
@@ -381,6 +385,7 @@ function trackRows(songs, { art = false, album = true, numbers = 'track', discs 
   let html = '';
   let lastDisc = null;
   list.forEach((s, i) => {
+    if (i < from) return;
     if (multiDisc && (s.discNumber || 1) !== lastDisc) {
       lastDisc = s.discNumber || 1;
       html += `<div class="disc-label">Disc ${lastDisc}</div>`;
@@ -507,6 +512,8 @@ const Player = {
       const w = this.waitNet;
       if (!w || this.current()?.id !== w.id || !this.audio.paused || !(window.Offline?.offline || navigator.onLine === false)) return;
       const i = this.queue.findIndex((s, k) => k > this.index && has(s));
+      // ("End of this song / album": the music stops here instead of jumping past the limit.)
+      if (i > 0 && window.Sleep?.ends?.() && window.Sleep.blocks({ song: this.queue[i], i })) { this.note('still offline after 30 s: the sleep timer ends the music here'); return; }
       if (i > 0) { this.note('still offline after 30 s: playing the next saved song'); this.index = i; this.load(true); }
       else toast('You\'re offline and the next songs aren\'t saved on this device.');
     }, 30000);
@@ -660,6 +667,7 @@ const Player = {
         // the reload below plays a saved copy when there is one; otherwise pick the song up where it stopped.
         API.call('ping').catch(() => {}).then(() => {
           if (el !== this.audio || el._song !== song) return;
+          if (window.Sleep?.justStopped?.()) { this.note('the sleep timer has just stopped the music: not resuming'); return; }
           const offline = window.Offline?.offline || navigator.onLine === false;
           if (offline) return this.offlineFallback(song);
           if (this.resume(`error ${code}, resuming`, true)) return;
@@ -1249,8 +1257,8 @@ function songMenu(anchor, s) {
     { key: 'star', label: s.starred ? 'Remove from Favorites' : 'Add to Favorites', icon: 'heart', run: () => toggleStar(s.id) },
     '-',
   ];
-  if (s.albumId) items.push({ key: 'album', label: 'Go to Album', icon: 'album', run: () => { location.hash = '#/album/' + s.albumId; } });
-  if (s.artistId) items.push({ key: 'artist', label: 'Go to Artist', icon: 'artist', run: () => { location.hash = '#/artist/' + s.artistId; } });
+  if (s.albumId) items.push({ key: 'album', label: 'Go to Album', icon: 'album', run: () => UI.go('#/album/' + s.albumId) });
+  if (s.artistId) items.push({ key: 'artist', label: 'Go to Artist', icon: 'artist', run: () => UI.go('#/artist/' + s.artistId) });
   if (items[items.length - 1] === '-') items.pop();
   Menu.open(anchor, items);
 }
@@ -1603,13 +1611,15 @@ View.songs = async (main) => {
   main.innerHTML = `<div class="page-head"><h1 class="page-title">Songs</h1>
     <button class="btn btn-primary" data-act="mix-library">${icon('shuffle')}Shuffle all</button></div>
     <div id="song-list"></div><div class="load-more"><button class="btn" id="more" hidden>Load more</button></div>`;
-  let offset = 0;
-  const size = 100;
+  let offset = 0, listId = null;
+  const size = View.songs.size || 100;   // (a test sets a smaller page)
   const more = async () => {
     const r = await API.call('search3', { query: '', songCount: size, songOffset: offset, albumCount: 0, artistCount: 0 });
     if (UI.route.name !== 'songs') return;
     const songs = r.searchResult3?.song || [];
-    $('#song-list').insertAdjacentHTML('beforeend', trackRows(songs, { art: true, numbers: 'index' }));
+    // One list for the whole page: a row plays on through every song loaded so far.
+    $('#song-list').insertAdjacentHTML('beforeend', trackRows(songs, { art: true, numbers: 'index', into: listId }));
+    listId = $('#song-list .tracks:last-child .track')?.dataset.list || listId;
     offset += songs.length;
     $('#more').hidden = songs.length < size;
     markPlaying();
@@ -1924,6 +1934,15 @@ const UI = {
     if (window.Lyrics) { window.Lyrics.pending = false; window.Lyrics.onSong(Player.current()); }
     if (!history.state?.np) history.pushState({ np: true }, '', location.hash);
   },
+  // Open a page from Now Playing (its links, Go to Album / Artist): it closes, and its own history step becomes the new
+  // page, so Back returns to the page underneath instead of to a Now Playing that is no longer shown. Already on that
+  // page: Now Playing just closes.
+  go(hash) {
+    if ($('#np').hidden || !history.state?.np) { location.hash = hash; return; }
+    if (location.hash === hash) { this.closeNP(); return; }
+    history.replaceState(null, '', hash);
+    onHash();
+  },
   closeNP(fromPop) {
     const np = $('#np');
     if (np.hidden) return;
@@ -1932,6 +1951,7 @@ const UI = {
     if (!fromPop && history.state?.np) history.back();
   },
   setNPView(v) {
+    this.npAsked = v;
     if (v === 'art' && matchMedia('(min-width: 1001px)').matches) v = this.npSide || 'queue';
     if (v !== 'art') this.npSide = v;
     this.npView = v;
@@ -2048,7 +2068,9 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { if (!$('#menu').hidden) Menu.close(); else UI.closeNP(); return; }
   if (e.key === 'Enter' && e.target.matches('.p-now')) { UI.openNP('art'); return; }
   if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
-  if (e.key === ' ' && !e.target.closest('button, a')) { e.preventDefault(); Player.toggle(); }
+  // Space plays / pauses, also with a button or link focused (one just clicked would be pressed again), except in a
+  // menu or a sheet, where it picks the focused choice.
+  if (e.key === ' ' && !e.target.closest('#menu, .sheet-wrap')) { e.preventDefault(); if (!e.repeat) Player.toggle(); }
   else if (e.key === 'ArrowRight' && e.shiftKey) Player.next();
   else if (e.key === 'ArrowLeft' && e.shiftKey) Player.prev();
   else if (e.key === '/') { e.preventDefault(); const i = $('#side-search input'); if (i && i.offsetParent) i.focus(); else location.hash = '#/search'; }
@@ -2091,10 +2113,14 @@ $('#side-search').addEventListener('submit', (e) => {
 });
 $('#side-search input').addEventListener('input', debounce((e) => {
   const q = e.target.value.trim();
-  if (q.length >= 2) location.hash = '#/search?q=' + encodeURIComponent(q);
+  if (q.length < 2) return;
+  const h = '#/search?q=' + encodeURIComponent(q);
+  // Already searching: each pause in typing updates the search instead of adding a step to Back.
+  if (UI.route.name === 'search' && location.hash !== h) { history.replaceState(history.state, '', h); UI.trail[UI.trail.length - 1] = h; onHash(); }
+  else location.hash = h;
 }, 400));
 
-window.addEventListener('hashchange', () => {
+function onHash() {
   if (!$('#np').hidden) { $('#np').hidden = true; }
   // The pages opened in this visit, so the back arrow knows whether there is anything to go back to.
   const t = UI.trail, h = location.hash;
@@ -2104,7 +2130,16 @@ window.addEventListener('hashchange', () => {
   UI.backTo = back ? UI.scrolls[h] || 0 : 0;
   UI.navs = (UI.navs || 0) + 1;   // a new visit (the globe opens un-zoomed on each)   // going back lands where you were (long lists of albums, artists…)
   UI.render();
+}
+window.addEventListener('hashchange', onHash);
+// Links inside Now Playing (the artist line) go through UI.go, so Back doesn't land on a hidden Now Playing.
+$('#np').addEventListener('click', (e) => {
+  const a = e.target.closest('a[href^="#/"]');
+  if (!a || e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
+  e.preventDefault(); UI.go(a.getAttribute('href'));
 });
+// Now Playing on a wide screen has no "Playing" tab: after the window is widened (or narrowed) mark the right one.
+matchMedia('(min-width: 1001px)').addEventListener?.('change', () => { if (!$('#np').hidden) UI.setNPView(UI.npAsked || UI.npView); });
 window.addEventListener('popstate', (e) => { if (!e.state?.np) UI.closeNP(true); });
 window.addEventListener('resize', () => Menu.close());
 $('#main').addEventListener('scroll', () => {

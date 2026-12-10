@@ -1,4 +1,5 @@
 "use strict";
+var _a, _b;
 window.MARE_VERSION = "1.9.2";
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -24,11 +25,11 @@ const shuffleArr = (arr) => {
   return a;
 };
 const spread = (songs) => {
-  var _a;
+  var _a2;
   const pool = songs.slice(), out = [], left = /* @__PURE__ */ new Map();
   pool.forEach((s) => left.set(s.artist, (left.get(s.artist) || 0) + 1));
   while (pool.length) {
-    const last = (_a = out[out.length - 1]) == null ? void 0 : _a.artist;
+    const last = (_a2 = out[out.length - 1]) == null ? void 0 : _a2.artist;
     let most = null;
     left.forEach((n, a) => {
       if (a !== last && (most === null || n > left.get(most))) most = a;
@@ -335,8 +336,8 @@ class ApiError extends Error {
 }
 const MIN = 60 * 1e3;
 const albums = async (type, size = 30, offset = 0, extra = {}) => {
-  var _a;
-  return ((_a = (await API.call("getAlbumList2", { type, size, offset, ...extra }, { cache: type === "random" ? 0 : 2 * MIN })).albumList2) == null ? void 0 : _a.album) || [];
+  var _a2;
+  return ((_a2 = (await API.call("getAlbumList2", { type, size, offset, ...extra }, { cache: type === "random" ? 0 : 2 * MIN })).albumList2) == null ? void 0 : _a2.album) || [];
 };
 const Songs = /* @__PURE__ */ new Map();
 const Lists = /* @__PURE__ */ new Map();
@@ -463,9 +464,15 @@ function section(title, body, link) {
 }
 const shelf = (items, card = albumCard) => items.length ? '<div class="shelf">'.concat(items.map(card).join(""), "</div>") : "";
 const grid = (items, card = albumCard) => '<div class="grid">'.concat(items.map(card).join(""), "</div>");
-function trackRows(songs, { art = false, album = true, numbers = "track", discs = false, sides = false } = {}) {
-  const listId = newList(songs);
-  const list = Lists.get(listId);
+function trackRows(songs, { art = false, album = true, numbers = "track", discs = false, sides = false, into = null } = {}) {
+  const grow = !!into && Lists.has(into);
+  const listId = grow ? into : newList(songs);
+  const list = Lists.get(listId), from = grow ? list.length : 0;
+  if (grow) {
+    list.push(...register(songs));
+    Lists.delete(listId);
+    Lists.set(listId, list);
+  }
   const row = (s, i) => {
     const num = numbers === "track" ? s.track || i + 1 : i + 1;
     const lead = art ? '<img class="t-thumb" loading="lazy" src="'.concat(esc(API.cover(s.coverArt, 80)), '" alt="">') : '<span class="t-num" data-num="'.concat(num, '">').concat(num, "</span>");
@@ -479,6 +486,7 @@ function trackRows(songs, { art = false, album = true, numbers = "track", discs 
   let html = "";
   let lastDisc = null;
   list.forEach((s, i) => {
+    if (i < from) return;
     if (multiDisc && (s.discNumber || 1) !== lastDisc) {
       lastDisc = s.discNumber || 1;
       html += '<div class="disc-label">Disc '.concat(lastDisc, "</div>");
@@ -592,14 +600,14 @@ const Player = {
   // Converted streams can't be seeked by the browser (no byte ranges), so a converted song starts from a position
   // with timeOffset and the element remembers that offset (el._offset). pos()/dur() hide this from the rest.
   transcodes(song) {
-    var _a, _b;
+    var _a2, _b2;
     const q = qualitySpec(Prefs.get("quality"));
-    if (!q || !song || ((_b = (_a = window.Offline) == null ? void 0 : _a.localUrl) == null ? void 0 : _b.call(_a, song.id))) return false;
+    if (!q || !song || ((_b2 = (_a2 = window.Offline) == null ? void 0 : _a2.localUrl) == null ? void 0 : _b2.call(_a2, song.id))) return false;
     return !(String(song.suffix || "").toLowerCase() === q.format && song.bitRate && song.bitRate <= q.kbps);
   },
   src(song, offset = 0) {
-    var _a, _b;
-    const local = (_b = (_a = window.Offline) == null ? void 0 : _a.localUrl) == null ? void 0 : _b.call(_a, song.id);
+    var _a2, _b2;
+    const local = (_b2 = (_a2 = window.Offline) == null ? void 0 : _a2.localUrl) == null ? void 0 : _b2.call(_a2, song.id);
     if (local) return local;
     const q = qualitySpec(Prefs.get("quality"));
     return API.stream(song.id, q ? { format: q.format, maxBitRate: q.kbps, ...offset >= 1 ? { timeOffset: Math.floor(offset) } : {} } : null);
@@ -613,10 +621,10 @@ const Player = {
   },
   // The server can't be reached: play this song's saved copy, else the next song that has one, else stop.
   offlineFallback(song) {
-    var _a, _b;
+    var _a2, _b2;
     const has = (s) => {
-      var _a2, _b2;
-      return !!((_b2 = (_a2 = window.Offline) == null ? void 0 : _a2.localUrl) == null ? void 0 : _b2.call(_a2, s.id));
+      var _a3, _b3;
+      return !!((_b3 = (_a3 = window.Offline) == null ? void 0 : _a3.localUrl) == null ? void 0 : _b3.call(_a3, s.id));
     };
     const a = this.audio;
     if (has(song)) {
@@ -633,26 +641,30 @@ const Player = {
     toast("The connection dropped. The song carries on when it's back.");
     clearTimeout(this._netJump);
     this._netJump = setTimeout(() => {
-      var _a2, _b2;
+      var _a3, _b3, _c, _d;
       const w = this.waitNet;
-      if (!w || ((_a2 = this.current()) == null ? void 0 : _a2.id) !== w.id || !this.audio.paused || !(((_b2 = window.Offline) == null ? void 0 : _b2.offline) || navigator.onLine === false)) return;
+      if (!w || ((_a3 = this.current()) == null ? void 0 : _a3.id) !== w.id || !this.audio.paused || !(((_b3 = window.Offline) == null ? void 0 : _b3.offline) || navigator.onLine === false)) return;
       const i = this.queue.findIndex((s, k) => k > this.index && has(s));
+      if (i > 0 && ((_d = (_c = window.Sleep) == null ? void 0 : _c.ends) == null ? void 0 : _d.call(_c)) && window.Sleep.blocks({ song: this.queue[i], i })) {
+        this.note("still offline after 30 s: the sleep timer ends the music here");
+        return;
+      }
       if (i > 0) {
         this.note("still offline after 30 s: playing the next saved song");
         this.index = i;
         this.load(true);
       } else toast("You're offline and the next songs aren't saved on this device.");
     }, 3e4);
-    (_b = (_a = window.Offline) == null ? void 0 : _a.hurry) == null ? void 0 : _b.call(_a);
+    (_b2 = (_a2 = window.Offline) == null ? void 0 : _a2.hurry) == null ? void 0 : _b2.call(_a2);
   },
   // The server answers again: carry on with the song the connection took away (never after a pause the listener made:
   // toggle(), load() and the lock-screen buttons forget waitNet).
   netBack() {
-    var _a;
+    var _a2;
     const w = this.waitNet;
     this.waitNet = null;
     clearTimeout(this._netJump);
-    if (!w || ((_a = this.current()) == null ? void 0 : _a.id) !== w.id || !this.audio.paused || Date.now() - w.at > 30 * MIN) return;
+    if (!w || ((_a2 = this.current()) == null ? void 0 : _a2.id) !== w.id || !this.audio.paused || Date.now() - w.at > 30 * MIN) return;
     this.note("connection back, carrying on");
     this.reload(this.current(), w.p);
   },
@@ -690,11 +702,11 @@ const Player = {
     return d && isFinite(d) ? d : (s == null ? void 0 : s.duration) || 0;
   },
   seek(t, el = this.audio) {
-    var _a, _b;
+    var _a2, _b2;
     const s = el._song;
     if (!s) return;
     t = Math.max(0, Math.min(t, (this.dur(el) || t + 1) - 0.5));
-    if (!el._local && ((_b = (_a = window.Offline) == null ? void 0 : _a.localUrl) == null ? void 0 : _b.call(_a, s.id))) {
+    if (!el._local && ((_b2 = (_a2 = window.Offline) == null ? void 0 : _a2.localUrl) == null ? void 0 : _b2.call(_a2, s.id))) {
       const playing = !el.paused;
       this.setSrc(el, s);
       this.restore(el, s, t);
@@ -737,7 +749,7 @@ const Player = {
     this.sync();
   },
   init() {
-    var _a, _b, _c, _d;
+    var _a2, _b2, _c, _d;
     try {
       const t = new Audio();
       t.volume = 0.5;
@@ -753,13 +765,13 @@ const Player = {
     } catch {
     }
     document.addEventListener("visibilitychange", () => {
-      var _a2;
+      var _a3;
       if (!this.volLocked) return;
       if (document.hidden) {
         if (this.audio.paused && this.sysPaused && Date.now() - (this.sysAt || 0) < 1500) this.interrupt();
         return;
       }
-      if (this.resumeOnShow || this.interrupted && ((_a2 = navigator.audioSession) == null ? void 0 : _a2.state) !== "interrupted") {
+      if (this.resumeOnShow || this.interrupted && ((_a3 = navigator.audioSession) == null ? void 0 : _a3.state) !== "interrupted") {
         this.afterInterruption(true);
         return;
       }
@@ -793,14 +805,14 @@ const Player = {
         }
       }));
       el.addEventListener("pause", mine(() => {
-        var _a2;
+        var _a3;
         this.sync();
         this.persist();
         if (this.volLocked && !el.ended && Date.now() - (this.ownPause || 0) > 800) {
           this.sysPaused = true;
           this.sysAt = Date.now();
           this.note("paused by headphones or system (".concat(document.hidden ? "locked" : "open", ")"));
-          if (((_a2 = navigator.audioSession) == null ? void 0 : _a2.state) === "interrupted" || document.hidden) this.interrupt();
+          if (((_a3 = navigator.audioSession) == null ? void 0 : _a3.state) === "interrupted" || document.hidden) this.interrupt();
         }
       }));
       el.addEventListener("playing", mine(() => this.onPlaying()));
@@ -811,24 +823,28 @@ const Player = {
       el.addEventListener("durationchange", mine(() => this.onTime(true)));
       el.addEventListener("ended", mine(() => this.onEnded()));
       el.addEventListener("error", (e) => {
-        var _a2, _b2, _c2;
+        var _a3, _b3, _c2;
         if (el !== this.audio) {
           this.preId = null;
           return;
         }
         if (!this.current() || !el.getAttribute("src")) return;
-        const code = ((_a2 = el.error) == null ? void 0 : _a2.code) || "", song = el._song;
+        const code = ((_a3 = el.error) == null ? void 0 : _a3.code) || "", song = el._song;
         this.note("error ".concat(code, " (").concat(this.diag(el), ")"));
-        if (el._local && (el.getAttribute("src") || "").startsWith("/ahead/") && navigator.onLine !== false && !((_b2 = window.Offline) == null ? void 0 : _b2.offline)) {
+        if (el._local && (el.getAttribute("src") || "").startsWith("/ahead/") && navigator.onLine !== false && !((_b3 = window.Offline) == null ? void 0 : _b3.offline)) {
           (_c2 = window.Ahead) == null ? void 0 : _c2.forget(song.id);
           this.note("saved copy unreadable, streaming instead");
           return this.reload(song, this.pos());
         }
         API.call("ping").catch(() => {
         }).then(() => {
-          var _a3;
+          var _a4, _b4, _c3;
           if (el !== this.audio || el._song !== song) return;
-          const offline = ((_a3 = window.Offline) == null ? void 0 : _a3.offline) || navigator.onLine === false;
+          if ((_b4 = (_a4 = window.Sleep) == null ? void 0 : _a4.justStopped) == null ? void 0 : _b4.call(_a4)) {
+            this.note("the sleep timer has just stopped the music: not resuming");
+            return;
+          }
+          const offline = ((_c3 = window.Offline) == null ? void 0 : _c3.offline) || navigator.onLine === false;
           if (offline) return this.offlineFallback(song);
           if (this.resume("error ".concat(code, ", resuming"), true)) return;
           this.failed = (Date.now() - (this.failedAt || 0) < 6e4 ? this.failed || 0 : 0) + 1;
@@ -849,11 +865,11 @@ const Player = {
     const saved = store.get("player");
     if (saved) {
       this.queue = register(saved.queue || []);
-      this.index = Math.min((_a = saved.index) != null ? _a : -1, this.queue.length - 1);
+      this.index = Math.min((_a2 = saved.index) != null ? _a2 : -1, this.queue.length - 1);
       this.shuffle = !!saved.shuffle;
       this.repeat = saved.repeat || "off";
       this.order = saved.order ? register(saved.order) : null;
-      this.vol = (_b = saved.volume) != null ? _b : 1;
+      this.vol = (_b2 = saved.volume) != null ? _b2 : 1;
       if (this.current()) {
         const a = this.audio;
         const pt = store.get("ptime"), t = ((pt == null ? void 0 : pt.id) === this.current().id ? pt.time : saved.time) || 0;
@@ -875,8 +891,8 @@ const Player = {
   },
   // The queue is only written when it changed; the position every 15 s goes to its own tiny key.
   persist() {
-    var _a;
-    store.set("ptime", { id: (_a = this.current()) == null ? void 0 : _a.id, time: this.pos() });
+    var _a2;
+    store.set("ptime", { id: (_a2 = this.current()) == null ? void 0 : _a2.id, time: this.pos() });
     const sig = "".concat(this.index, ":").concat(this.shuffle, ":").concat(this.repeat, ":").concat(this.vol, ":").concat(this.queue.map((x) => x.id).join());
     if (sig === this.savedSig) return;
     this.savedSig = sig;
@@ -893,7 +909,7 @@ const Player = {
   },
   /* ---------- volume & levelling ---------- */
   gainFor(el) {
-    var _a, _b, _c, _d;
+    var _a2, _b2, _c, _d;
     const s = el._song, mode = Prefs.get("rg");
     const rg = s == null ? void 0 : s.replayGain;
     if (mode === "off" || !rg) return 1;
@@ -903,7 +919,7 @@ const Player = {
       const nb = [this.queue[i - 1], this.queue[i + 1]].filter(Boolean);
       album = nb.length > 0 && nb.every((n) => n.albumId && n.albumId === s.albumId);
     }
-    const gain = album ? (_a = rg.albumGain) != null ? _a : rg.trackGain : (_b = rg.trackGain) != null ? _b : rg.albumGain;
+    const gain = album ? (_a2 = rg.albumGain) != null ? _a2 : rg.trackGain : (_b2 = rg.trackGain) != null ? _b2 : rg.albumGain;
     const peak = album ? (_c = rg.albumPeak) != null ? _c : rg.trackPeak : (_d = rg.trackPeak) != null ? _d : rg.albumPeak;
     if (gain == null) return 1;
     let lin = Math.pow(10, gain / 20);
@@ -913,8 +929,8 @@ const Player = {
   applyVolume() {
     if (this.volLocked) return;
     this.els.forEach((el) => {
-      var _a;
-      el.volume = Math.max(0, Math.min(1, this.vol * this.gainFor(el) * ((_a = el._fade) != null ? _a : 1)));
+      var _a2;
+      el.volume = Math.max(0, Math.min(1, this.vol * this.gainFor(el) * ((_a2 = el._fade) != null ? _a2 : 1)));
     });
   },
   setVolume(v) {
@@ -924,8 +940,8 @@ const Player = {
   /* ---------- queue ---------- */
   // shuffle: true = shuffle, false = play in order (turns shuffle off), undefined = keep current mode
   playList(songs, start2 = 0, { shuffle, keepRadio } = {}) {
-    var _a;
-    if (!keepRadio) (_a = window.Radio) == null ? void 0 : _a.clear();
+    var _a2;
+    if (!keepRadio) (_a2 = window.Radio) == null ? void 0 : _a2.clear();
     songs = register(songs).filter(Boolean);
     if (!songs.length) {
       toast("Nothing to play here yet.");
@@ -967,7 +983,7 @@ const Player = {
     this.applyVolume();
   },
   load(autoplay) {
-    var _a;
+    var _a2;
     const s = this.current();
     if (!s) return;
     this.stopFade();
@@ -992,7 +1008,7 @@ const Player = {
     if (autoplay) this.start();
     this.sync();
     this.persist();
-    (_a = window.Radio) == null ? void 0 : _a.maybeRefill();
+    (_a2 = window.Radio) == null ? void 0 : _a2.maybeRefill();
   },
   peekNext() {
     if (this.repeat === "one") return null;
@@ -1051,7 +1067,7 @@ const Player = {
     }
   },
   advance(i, fade) {
-    var _a;
+    var _a2;
     const old = this.audio;
     this.note(fade > 0 ? "crossfade" : "end of song");
     this.finishScrobble();
@@ -1082,7 +1098,7 @@ const Player = {
     this.start(a);
     this.sync();
     this.persist();
-    (_a = window.Radio) == null ? void 0 : _a.maybeRefill();
+    (_a2 = window.Radio) == null ? void 0 : _a2.maybeRefill();
   },
   toggle() {
     if (!this.current()) return;
@@ -1134,10 +1150,10 @@ const Player = {
   },
   // Reload the playing song at the same point and keep playing (reconnects iOS audio after a headphone resume).
   refresh(why, tries = 0) {
-    var _a;
+    var _a2;
     const s = this.current(), a = this.audio;
     if (!s) return;
-    const p = this.pos(), st = (_a = navigator.audioSession) == null ? void 0 : _a.state, where = "".concat(document.hidden ? "locked" : "open").concat(st ? ", sound " + st : "");
+    const p = this.pos(), st = (_a2 = navigator.audioSession) == null ? void 0 : _a2.state, where = "".concat(document.hidden ? "locked" : "open").concat(st ? ", sound " + st : "");
     this.ownPause = Date.now();
     if (tries === 0 && Date.now() - (this.lastReload || 0) < 1e4) {
       this.note("".concat(why, " (").concat(where, "): just reloaded, play only"));
@@ -1195,18 +1211,18 @@ const Player = {
     }, 8e3);
   },
   sessionOff() {
-    var _a;
-    const st = (_a = navigator.audioSession) == null ? void 0 : _a.state;
+    var _a2;
+    const st = (_a2 = navigator.audioSession) == null ? void 0 : _a2.state;
     return !!st && st !== "active";
   },
   next(auto = false, why) {
-    var _a;
+    var _a2;
     if (!this.queue.length) return;
     this.note(why || (auto ? "ended" : "next tapped"));
     if (this.index < this.queue.length - 1) {
       this.index++;
       this.load(true);
-    } else if (auto && this.repeat !== "all" && ((_a = window.Radio) == null ? void 0 : _a.state)) {
+    } else if (auto && this.repeat !== "all" && ((_a2 = window.Radio) == null ? void 0 : _a2.state)) {
       this.waitRadio = true;
       this.note("end of the queue, waiting for the radio to add songs");
       window.Radio.maybeRefill();
@@ -1300,10 +1316,10 @@ const Player = {
     this.persist();
   },
   clearUpcoming() {
-    var _a;
+    var _a2;
     this.queue = this.queue.slice(0, this.index + 1);
     if (this.order) this.order = this.queue.slice();
-    (_a = window.Radio) == null ? void 0 : _a.clear();
+    (_a2 = window.Radio) == null ? void 0 : _a2.clear();
     this.sync();
     this.persist();
   },
@@ -1371,7 +1387,7 @@ const Player = {
     }
   },
   onTime(force) {
-    var _a;
+    var _a2;
     const a = this.audio;
     const d = this.dur();
     const t = this.pos();
@@ -1382,7 +1398,7 @@ const Player = {
       this.scrobbled = true;
       this.scrobble(s.id, true);
     }
-    (_a = window.Lyrics) == null ? void 0 : _a.onTime(t);
+    (_a2 = window.Lyrics) == null ? void 0 : _a2.onTime(t);
     if (UI.scrubbing && !force) return;
     if (document.hidden && !force) {
       if (Date.now() - (this.posAt || 0) > 5e3) this.positionState(t, d);
@@ -1415,8 +1431,8 @@ const Player = {
   // Up to 3 times per song, and only if it got further than last time; returns false when it gave up.
   // again: the server has just answered, so one more try is allowed even without progress (once per song).
   resume(why, again) {
-    var _a;
-    const s = this.current(), p = this.pos(), d = (s == null ? void 0 : s.duration) || 0, cut = ((_a = this.cut) == null ? void 0 : _a.id) === (s == null ? void 0 : s.id) ? this.cut : this.cut = { id: s == null ? void 0 : s.id, n: 0, p: -9 };
+    var _a2;
+    const s = this.current(), p = this.pos(), d = (s == null ? void 0 : s.duration) || 0, cut = ((_a2 = this.cut) == null ? void 0 : _a2.id) === (s == null ? void 0 : s.id) ? this.cut : this.cut = { id: s == null ? void 0 : s.id, n: 0, p: -9 };
     if (!(s && d > 20 && p >= 1 && p < d - 3)) return false;
     if (cut.n < 3 && p > cut.p + 1) cut.n++;
     else if (again && !cut.again) cut.again = true;
@@ -1428,10 +1444,10 @@ const Player = {
     return true;
   },
   onEnded() {
-    var _a, _b;
+    var _a2, _b2;
     const a = this.audio, s = this.current(), p = this.pos();
-    if (s && a._local && (a.getAttribute("src") || "").startsWith("/ahead/") && s.duration > 20 && p < s.duration - 3 && !((_a = window.Offline) == null ? void 0 : _a.offline) && navigator.onLine !== false) {
-      (_b = window.Ahead) == null ? void 0 : _b.forget(s.id, true);
+    if (s && a._local && (a.getAttribute("src") || "").startsWith("/ahead/") && s.duration > 20 && p < s.duration - 3 && !((_a2 = window.Offline) == null ? void 0 : _a2.offline) && navigator.onLine !== false) {
+      (_b2 = window.Ahead) == null ? void 0 : _b2.forget(s.id, true);
       this.note("saved copy ended early at ".concat(Math.round(p), " s, carrying on live"));
       this.reload(s, p);
       return;
@@ -1504,12 +1520,12 @@ async function playlistSongs(id) {
   return register(r.playlist.entry || []);
 }
 async function randomSongs(extra = {}) {
-  var _a;
+  var _a2;
   const r = await API.call("getRandomSongs", { size: 100, ...extra });
-  return register(((_a = r.randomSongs) == null ? void 0 : _a.song) || []);
+  return register(((_a2 = r.randomSongs) == null ? void 0 : _a2.song) || []);
 }
 async function toggleStar(id, kind = "song") {
-  var _a;
+  var _a2;
   const s = Songs.get(id);
   const on = kind === "song" ? !(s == null ? void 0 : s.starred) : !UI.starredAlbums.has(id);
   const param = kind === "album" ? { albumId: id } : kind === "artist" ? { artistId: id } : { id };
@@ -1526,7 +1542,7 @@ async function toggleStar(id, kind = "song") {
       if (b.classList.contains("t-heart")) b.innerHTML = heartIcon(on);
       else if (b.dataset.act === "star-album") b.innerHTML = "".concat(heartIcon(on)).concat(on ? "Favorited" : "Favorite");
     });
-    if (((_a = Player.current()) == null ? void 0 : _a.id) === id) UI.syncPlayer();
+    if (((_a2 = Player.current()) == null ? void 0 : _a2.id) === id) UI.syncPlayer();
     toast(on ? "Added to Favorites" : "Removed from Favorites");
   } catch (e) {
     toast(e.message);
@@ -1542,7 +1558,7 @@ async function run(fn) {
 const Menu = {
   el: null,
   open(anchor, items) {
-    var _a;
+    var _a2;
     const m = $("#menu");
     m.innerHTML = items.map((it) => it === "-" ? "<hr>" : '<button role="menuitem" data-mi="'.concat(it.key, '">').concat(it.icon ? icon(it.icon) : "").concat(esc(it.label), "</button>")).join("");
     m.hidden = false;
@@ -1554,15 +1570,15 @@ const Menu = {
     if (y + mh > innerHeight - 8) y = Math.max(8, r.top - mh - 6);
     m.style.left = x + "px";
     m.style.top = y + "px";
-    (_a = m.querySelector("button")) == null ? void 0 : _a.focus({ preventScroll: true });
+    (_a2 = m.querySelector("button")) == null ? void 0 : _a2.focus({ preventScroll: true });
   },
   close() {
     $("#menu").hidden = true;
     this.items = null;
   },
   pick(key) {
-    var _a;
-    const it = (_a = this.items) == null ? void 0 : _a.find((x) => x !== "-" && x.key === key);
+    var _a2;
+    const it = (_a2 = this.items) == null ? void 0 : _a2.find((x) => x !== "-" && x.key === key);
     this.close();
     if (it) run(it.run);
   }
@@ -1582,23 +1598,19 @@ function songMenu(anchor, s) {
     { key: "star", label: s.starred ? "Remove from Favorites" : "Add to Favorites", icon: "heart", run: () => toggleStar(s.id) },
     "-"
   ];
-  if (s.albumId) items.push({ key: "album", label: "Go to Album", icon: "album", run: () => {
-    location.hash = "#/album/" + s.albumId;
-  } });
-  if (s.artistId) items.push({ key: "artist", label: "Go to Artist", icon: "artist", run: () => {
-    location.hash = "#/artist/" + s.artistId;
-  } });
+  if (s.albumId) items.push({ key: "album", label: "Go to Album", icon: "album", run: () => UI.go("#/album/" + s.albumId) });
+  if (s.artistId) items.push({ key: "artist", label: "Go to Artist", icon: "artist", run: () => UI.go("#/artist/" + s.artistId) });
   if (items[items.length - 1] === "-") items.pop();
   Menu.open(anchor, items);
 }
 const View = {};
 View.home = async (main) => {
-  var _a, _b, _c;
+  var _a2, _b2, _c;
   const today = /* @__PURE__ */ new Date();
   main.innerHTML = '<header class="masthead">\n      <h1 class="mast-title cond">Mar\xE9</h1>\n      <div class="mast-issue"><span class="label" id="mast-kicker">From your library</span><span class="when" id="mast-when">'.concat(esc(today.toLocaleDateString(void 0, { weekday: "long", day: "numeric", month: "long", year: "numeric" })), '</span></div>\n    </header>\n    <section class="front skel-front" id="front"><div class="feature"><div class="art skel"></div></div><div class="chart"></div></section>\n    <div class="mixes" id="mixes">').concat('<div class="mix skel"></div>'.repeat(3), '</div>\n    <div id="home-discover"></div>\n    <div id="home-rest">').concat(section("Recently Played", skeletonShelf())).concat(section("Recently Added", skeletonShelf()), "</div>");
-  (_a = window.Discover) == null ? void 0 : _a.home($("#home-discover")).catch(() => {
+  (_a2 = window.Discover) == null ? void 0 : _a2.home($("#home-discover")).catch(() => {
   });
-  const weekly = ((_b = window.Discover) == null ? void 0 : _b.weekly) ? window.Discover.weekly().catch(() => null) : Promise.resolve(null);
+  const weekly = ((_b2 = window.Discover) == null ? void 0 : _b2.weekly) ? window.Discover.weekly().catch(() => null) : Promise.resolve(null);
   const pRecent = albums("recent", 24).catch(() => []), pNewest = albums("newest", 24).catch(() => []), pFrequent = albums("frequent", 60).catch(() => []);
   const homeRoute = UI.route, saved = store.get("front");
   if (saved == null ? void 0 : saved.lists) {
@@ -1618,8 +1630,8 @@ View.home = async (main) => {
     albums("random", 24).catch(() => []),
     albums("starred", 24).catch(() => []),
     API.call("getGenres", {}, { cache: 10 * MIN }).then((r) => {
-      var _a2;
-      return ((_a2 = r.genres) == null ? void 0 : _a2.genre) || [];
+      var _a3;
+      return ((_a3 = r.genres) == null ? void 0 : _a3.genre) || [];
     }).catch(() => []),
     albums("highest", 24).then((l) => l.filter((a) => a.userRating)).catch(() => [])
   ]);
@@ -1747,7 +1759,7 @@ const firstLetter = (s) => {
   return /[A-Z]/.test(c) ? c : "#";
 };
 View.album = async (main, params, id) => {
-  var _a;
+  var _a2;
   main.innerHTML = '<div class="sleeve"><div class="sleeve-front"><div class="art skel"></div></div><div class="sleeve-back"></div></div>';
   const { album: a, songs } = await albumSongs(id);
   if (UI.route.id !== id) return;
@@ -1755,7 +1767,7 @@ View.album = async (main, params, id) => {
   if (starred) UI.starredAlbums.add(a.id);
   else UI.starredAlbums.delete(a.id);
   const total = songs.reduce((t, s) => t + (s.duration || 0), 0);
-  const genre = a.genre || ((_a = songs.find((s) => s.genre)) == null ? void 0 : _a.genre);
+  const genre = a.genre || ((_a2 = songs.find((s) => s.genre)) == null ? void 0 : _a2.genre);
   const plays = songs.reduce((t, s) => t + (s.playCount || 0), 0);
   const meta = [a.year, genre, plays && "played ".concat(plural(plays, "time"))].filter(Boolean).join(" \xB7 ");
   main.innerHTML = '<article class="sleeve">\n      <header class="sleeve-front">\n        <div class="art">'.concat(artImg(a.coverArt, 600, a.name), '</div>\n        <div>\n          <div class="detail-kicker">').concat(a.isCompilation ? "Compilation" : "Album", "</div>\n          <h1").concat(titleSize(a.name), ">").concat(esc(a.name), "</h1>\n          ").concat(a.artistId ? '<a class="detail-artist" href="#/artist/'.concat(esc(a.artistId), '">').concat(esc(a.artist), "</a>") : '<div class="detail-artist">'.concat(esc(a.artist || ""), "</div>"), '\n          <div class="detail-meta">').concat(esc(meta), "</div>\n          ").concat(typeof Rating !== "undefined" ? '<div class="album-rate"><span class="label">Your rating</span>'.concat(Rating.stars(a.userRating || 0, 'data-kind="album" data-id="'.concat(esc(a.id), '"')), "</div>") : "", '\n        </div>\n      </header>\n      <div class="sleeve-back">\n        <div class="detail-actions">\n          <button class="btn btn-primary" data-act="play-album" data-id="').concat(esc(a.id), '">').concat(icon("play"), 'Play</button>\n          <button class="btn" data-act="shuffle-album" data-id="').concat(esc(a.id), '">').concat(icon("shuffle"), 'Shuffle</button>\n          <button class="btn btn-fav').concat(starred ? " on" : "", '" data-act="star-album" data-id="').concat(esc(a.id), '">').concat(heartIcon(starred)).concat(starred ? "Favorited" : "Favorite", '</button>\n          <button class="btn btn-more" data-act="menu-album" data-id="').concat(esc(a.id), '" aria-label="More">').concat(icon("more"), "</button>\n        </div>\n        ").concat(trackRows(songs, { sides: true }), '\n        <p class="album-foot">').concat(plural(songs.length, "song"), ", ").concat(fmtLong(total)).concat(a.playCount ? " \xB7 you've played it ".concat(plural(a.playCount, "time")) : "").concat(a.played ? ", last on ".concat(esc(new Date(a.played).toLocaleDateString(void 0, { day: "numeric", month: "long", year: "numeric" }))) : "", '</p>\n        <div class="liner" id="liner">').concat(creditsHtml(a, songs)).concat(typeof specSheet === "function" ? specSheet(songs) : "", '</div>\n      </div>\n    </article>\n    <div id="album-more"></div>');
@@ -1763,10 +1775,10 @@ View.album = async (main, params, id) => {
   applyTint($(".sleeve-front", main), API.cover(a.coverArt, 300));
   markPlaying();
   API.call("getAlbumInfo2", { id }, { cache: 30 * MIN }).then((r) => {
-    var _a2;
+    var _a3;
     const box = $("#liner");
     const tmp = document.createElement("div");
-    tmp.innerHTML = ((_a2 = r.albumInfo) == null ? void 0 : _a2.notes) || "";
+    tmp.innerHTML = ((_a3 = r.albumInfo) == null ? void 0 : _a3.notes) || "";
     $$("a", tmp).forEach((x) => x.remove());
     const text = tmp.textContent.replace(/\s+/g, " ").trim();
     if (text && box && UI.route.id === id) box.insertAdjacentHTML("afterbegin", '<p class="liner-notes">'.concat(esc(text), "</p>"));
@@ -1781,12 +1793,12 @@ View.album = async (main, params, id) => {
   }
 };
 function creditsHtml(a, songs) {
-  var _a, _b, _c, _d;
+  var _a2, _b2, _c, _d;
   const out = [];
   const date = (d) => d && d.year ? new Date(d.year, (d.month || 1) - 1, d.day || 1).toLocaleDateString(void 0, d.day ? { day: "numeric", month: "long", year: "numeric" } : d.month ? { month: "long", year: "numeric" } : { year: "numeric" }) : "";
   const rel = date(a.releaseDate), orig = date(a.originalReleaseDate);
   if (rel) out.push(["Released", rel]);
-  if (orig && a.originalReleaseDate.year !== ((_a = a.releaseDate) == null ? void 0 : _a.year)) out.push(["First released", orig]);
+  if (orig && a.originalReleaseDate.year !== ((_a2 = a.releaseDate) == null ? void 0 : _a2.year)) out.push(["First released", orig]);
   const labels = (a.recordLabels || []).map((l) => l.name).filter(Boolean);
   if (labels.length) out.push([labels.length > 1 ? "Labels" : "Label", labels.join(", ")]);
   const genres = (a.genres || []).map((g) => g.name).filter(Boolean);
@@ -1810,7 +1822,7 @@ function creditsHtml(a, songs) {
     roles.get(label).add(name);
   };
   for (const s of songs) {
-    if ((_b = s.contributors) == null ? void 0 : _b.length) {
+    if ((_b2 = s.contributors) == null ? void 0 : _b2.length) {
       for (const c of s.contributors) {
         const r = String(c.role || "").toLowerCase();
         if (r === "performer") add(c.subRole ? c.subRole.charAt(0).toUpperCase() + c.subRole.slice(1) : "Performer", (_c = c.artist) == null ? void 0 : _c.name);
@@ -1825,15 +1837,15 @@ function creditsHtml(a, songs) {
   return out.length ? '<dl class="credits">'.concat(out.map(([k, v]) => "<div><dt>".concat(esc(k), "</dt><dd>").concat(esc(v), "</dd></div>")).join(""), "</dl>") : "";
 }
 View.artists = async (main) => {
-  var _a;
+  var _a2;
   main.innerHTML = '<h1 class="page-title">Artists</h1><div id="artist-grid">'.concat(skeletonShelf(), "</div>");
   const r = await API.call("getArtists", {}, { cache: 5 * MIN });
   if (UI.route.name !== "artists") return;
-  const list = (((_a = r.artists) == null ? void 0 : _a.index) || []).flatMap((i) => i.artist || []);
+  const list = (((_a2 = r.artists) == null ? void 0 : _a2.index) || []).flatMap((i) => i.artist || []);
   $("#artist-grid").outerHTML = list.length ? grid(list, artistCard) : '<div class="empty"><h3>No artists yet</h3></div>';
 };
 View.artist = async (main, params, id) => {
-  var _a;
+  var _a2;
   main.innerHTML = '<header class="profile"><div class="profile-text"></div><div class="profile-photo skel"></div></header>';
   const r = await API.call("getArtist", { id }, { cache: 5 * MIN });
   if (UI.route.id !== id) return;
@@ -1841,14 +1853,14 @@ View.artist = async (main, params, id) => {
   const list = (a.album || []).slice().sort((x, y) => (y.year || 0) - (x.year || 0));
   const heroSrc = a.artistImageUrl || (a.coverArt ? API.cover(a.coverArt, 1200) : "") || (list[0] ? API.cover(list[0].coverArt, 1200) : "");
   const typeOf = (x) => {
-    var _a2;
-    return String(((_a2 = x.releaseTypes) == null ? void 0 : _a2[0]) || "").toLowerCase();
+    var _a3;
+    return String(((_a3 = x.releaseTypes) == null ? void 0 : _a3[0]) || "").toLowerCase();
   };
   const groups = [["album", "Albums"], ["ep", "EPs"], ["single", "Singles"], ["live", "Live"], ["compilation", "Compilations"]];
   let disco = "";
   if (list.some((x) => {
-    var _a2;
-    return (_a2 = x.releaseTypes) == null ? void 0 : _a2.length;
+    var _a3;
+    return (_a3 = x.releaseTypes) == null ? void 0 : _a3.length;
   })) {
     const used = /* @__PURE__ */ new Set();
     for (const [k, title] of groups) {
@@ -1860,10 +1872,10 @@ View.artist = async (main, params, id) => {
     if (rest.length) disco += section(disco ? "Other releases" : "Discography", grid(rest, discCard));
   } else disco = section("Discography", grid(list, discCard));
   main.innerHTML = '<header class="profile">\n      <div class="profile-text">\n        <div class="detail-kicker">Artist \xB7 '.concat(plural(list.length, "album"), "</div>\n        <h1").concat(titleSize(a.name), ">").concat(esc(a.name), '</h1>\n        <div class="profile-acts">\n          <button class="hero-play" data-act="play-artist" data-id="').concat(esc(a.id), '" aria-label="Play ').concat(esc(a.name), ', shuffled">').concat(icon("play"), 'Play</button>\n          <button class="hero-radio" data-act="radio-artist" data-id="').concat(esc(a.id), '">').concat(icon("radio"), 'Radio</button>\n        </div>\n      </div>\n      <div class="profile-photo">').concat(heroSrc ? '<img src="'.concat(esc(heroSrc), '" alt="">') : "", '</div>\n    </header>\n    <div class="profile-cols"><div id="artist-bio"></div><div id="artist-top"></div></div>\n    ').concat(disco, '\n    <div id="artist-similar"></div>');
-  applyTint($(".profile", main), API.cover(a.coverArt || ((_a = list[0]) == null ? void 0 : _a.coverArt), 300));
+  applyTint($(".profile", main), API.cover(a.coverArt || ((_a2 = list[0]) == null ? void 0 : _a2.coverArt), 300));
   API.call("getTopSongs", { artist: a.name, count: 10 }, { cache: 30 * MIN }).then((t) => {
-    var _a2;
-    const songs = ((_a2 = t.topSongs) == null ? void 0 : _a2.song) || [];
+    var _a3;
+    const songs = ((_a3 = t.topSongs) == null ? void 0 : _a3.song) || [];
     if (songs.length && UI.route.id === id) $("#artist-top").innerHTML = section("Top Songs", trackRows(songs.slice(0, 10), { art: true, numbers: "index" }));
     markPlaying();
   }).catch(() => {
@@ -1890,14 +1902,15 @@ function discCard(a) {
 }
 View.songs = async (main) => {
   main.innerHTML = '<div class="page-head"><h1 class="page-title">Songs</h1>\n    <button class="btn btn-primary" data-act="mix-library">'.concat(icon("shuffle"), 'Shuffle all</button></div>\n    <div id="song-list"></div><div class="load-more"><button class="btn" id="more" hidden>Load more</button></div>');
-  let offset = 0;
-  const size = 100;
+  let offset = 0, listId = null;
+  const size = View.songs.size || 100;
   const more = async () => {
-    var _a;
+    var _a2, _b2;
     const r = await API.call("search3", { query: "", songCount: size, songOffset: offset, albumCount: 0, artistCount: 0 });
     if (UI.route.name !== "songs") return;
-    const songs = ((_a = r.searchResult3) == null ? void 0 : _a.song) || [];
-    $("#song-list").insertAdjacentHTML("beforeend", trackRows(songs, { art: true, numbers: "index" }));
+    const songs = ((_a2 = r.searchResult3) == null ? void 0 : _a2.song) || [];
+    $("#song-list").insertAdjacentHTML("beforeend", trackRows(songs, { art: true, numbers: "index", into: listId }));
+    listId = ((_b2 = $("#song-list .tracks:last-child .track")) == null ? void 0 : _b2.dataset.list) || listId;
     offset += songs.length;
     $("#more").hidden = songs.length < size;
     markPlaying();
@@ -1906,11 +1919,11 @@ View.songs = async (main) => {
   await more();
 };
 View.playlists = async (main) => {
-  var _a;
+  var _a2;
   main.innerHTML = '<h1 class="page-title">Playlists</h1><div id="pl"></div>';
   const r = await API.call("getPlaylists", {}, { cache: MIN });
   if (UI.route.name !== "playlists") return;
-  const list = ((_a = r.playlists) == null ? void 0 : _a.playlist) || [];
+  const list = ((_a2 = r.playlists) == null ? void 0 : _a2.playlist) || [];
   $("#pl").outerHTML = list.length ? grid(list, playlistCard) : '<div class="empty"><h3>No playlists yet</h3><p>Playlists you make in Navidrome show up here.</p></div>';
 };
 View.playlist = async (main, params, id) => {
@@ -1975,13 +1988,13 @@ View.search = async (main, params) => {
   await searchResults(q);
 };
 async function searchResults(q) {
-  var _a;
+  var _a2;
   const box = $("#results");
   if (!box) return;
   if (!q) {
     const genres = await API.call("getGenres", {}, { cache: 10 * MIN }).then((r2) => {
-      var _a2;
-      return ((_a2 = r2.genres) == null ? void 0 : _a2.genre) || [];
+      var _a3;
+      return ((_a3 = r2.genres) == null ? void 0 : _a3.genre) || [];
     }).catch(() => []);
     if (!$("#results")) return;
     const top2 = genres.slice().sort((a, b) => (b.albumCount || 0) - (a.albumCount || 0)).slice(0, 30);
@@ -1989,7 +2002,7 @@ async function searchResults(q) {
     return;
   }
   const r = await API.call("search3", { query: q, artistCount: 12, albumCount: 18, songCount: 30 });
-  if ((((_a = $("#search-form input")) == null ? void 0 : _a.value.trim()) || "") !== q) return;
+  if ((((_a2 = $("#search-form input")) == null ? void 0 : _a2.value.trim()) || "") !== q) return;
   const res = r.searchResult3 || {};
   const fold = (x) => String(x || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
   const fq = fold(q);
@@ -2117,7 +2130,7 @@ const UI = {
     app.classList.toggle("back-away", false);
   },
   syncPlayer() {
-    var _a;
+    var _a2;
     const s = Player.current();
     const a = Player.audio;
     const playing = !a.paused;
@@ -2159,7 +2172,7 @@ const UI = {
       npA.textContent = s ? "".concat(s.artist || "").concat(s.album ? " \u2014 " + s.album : "").concat(s.playCount ? " \xB7 " + plural(s.playCount, "play") : "") : "";
       npA.href = (s == null ? void 0 : s.artistId) ? "#/artist/" + s.artistId : "#";
       applyTint($("#np"), art);
-      (_a = window.Lyrics) == null ? void 0 : _a.onSong(s);
+      (_a2 = window.Lyrics) == null ? void 0 : _a2.onSong(s);
       document.title = s ? "".concat(s.title, " \xB7 ").concat(s.artist || "") : "Mar\xE9";
       if ("mediaSession" in navigator && s) {
         const abs = (u) => new URL(u, location.href).href;
@@ -2176,7 +2189,7 @@ const UI = {
     markPlaying();
   },
   renderQueue() {
-    var _a;
+    var _a2;
     const box = $("#np-queue");
     if ($("#np").hidden) return;
     const q = Player.queue, cur = Player.index;
@@ -2186,7 +2199,7 @@ const UI = {
     }
     const start2 = Math.max(0, cur - 2);
     const shown = q.slice(start2, start2 + 150);
-    const radio = (_a = window.Radio) == null ? void 0 : _a.label();
+    const radio = (_a2 = window.Radio) == null ? void 0 : _a2.label();
     box.innerHTML = '<h3>Up Next</h3><p class="hint">'.concat(radio ? "Playing ".concat(esc(radio), " \xB7 more songs are added as you listen") : "".concat(Player.shuffle ? "Shuffling \xB7 " : "").concat(plural(q.length - cur - 1, "song"), " after this one"), "</p>") + shown.map((s, k) => {
       const i = start2 + k;
       return '<div class="q-item'.concat(i === cur ? " current" : "").concat(i < cur ? " past" : "", '" data-act="jump" data-i="').concat(i, '">\n          <img loading="lazy" src="').concat(esc(API.cover(s.coverArt, 88)), '" alt="">\n          <div class="t-main"><div class="t-title">').concat(esc(s.title), '</div><div class="t-sub">').concat(esc(s.artist || ""), "</div></div>\n          ").concat(i > cur ? '<button class="q-remove" data-act="q-remove" data-i="'.concat(i, '" aria-label="Remove from queue">').concat(icon("x"), "</button>") : "<span></span>", "\n        </div>");
@@ -2198,7 +2211,7 @@ const UI = {
     }
   },
   openNP(view) {
-    var _a;
+    var _a2;
     const np = $("#np");
     if (!Player.current()) return;
     np.classList.remove("closing");
@@ -2210,10 +2223,26 @@ const UI = {
       window.Lyrics.pending = false;
       window.Lyrics.onSong(Player.current());
     }
-    if (!((_a = history.state) == null ? void 0 : _a.np)) history.pushState({ np: true }, "", location.hash);
+    if (!((_a2 = history.state) == null ? void 0 : _a2.np)) history.pushState({ np: true }, "", location.hash);
+  },
+  // Open a page from Now Playing (its links, Go to Album / Artist): it closes, and its own history step becomes the new
+  // page, so Back returns to the page underneath instead of to a Now Playing that is no longer shown. Already on that
+  // page: Now Playing just closes.
+  go(hash) {
+    var _a2;
+    if ($("#np").hidden || !((_a2 = history.state) == null ? void 0 : _a2.np)) {
+      location.hash = hash;
+      return;
+    }
+    if (location.hash === hash) {
+      this.closeNP();
+      return;
+    }
+    history.replaceState(null, "", hash);
+    onHash();
   },
   closeNP(fromPop) {
-    var _a;
+    var _a2;
     const np = $("#np");
     if (np.hidden) return;
     np.classList.add("closing");
@@ -2221,16 +2250,17 @@ const UI = {
       np.hidden = true;
       np.classList.remove("closing");
     }, 230);
-    if (!fromPop && ((_a = history.state) == null ? void 0 : _a.np)) history.back();
+    if (!fromPop && ((_a2 = history.state) == null ? void 0 : _a2.np)) history.back();
   },
   setNPView(v) {
-    var _a;
+    var _a2;
+    this.npAsked = v;
     if (v === "art" && matchMedia("(min-width: 1001px)").matches) v = this.npSide || "queue";
     if (v !== "art") this.npSide = v;
     this.npView = v;
     $("#np").classList.toggle("view-queue", v === "queue");
     $("#np").classList.toggle("view-lyrics", v === "lyrics");
-    if (v === "lyrics") (_a = window.Lyrics) == null ? void 0 : _a.onTime(Player.pos(), true);
+    if (v === "lyrics") (_a2 = window.Lyrics) == null ? void 0 : _a2.onTime(Player.pos(), true);
     $$(".np-tab").forEach((t) => t.classList.toggle("active", t.dataset.view === v));
   },
   logout() {
@@ -2245,10 +2275,10 @@ const UI = {
     location.reload();
   },
   async loadSidebarPlaylists() {
-    var _a;
+    var _a2;
     try {
       const r = await API.call("getPlaylists", {}, { cache: MIN });
-      const list = ((_a = r.playlists) == null ? void 0 : _a.playlist) || [];
+      const list = ((_a2 = r.playlists) == null ? void 0 : _a2.playlist) || [];
       $("#side-playlists").innerHTML = list.slice(0, 30).map((p) => '<a href="#/playlist/'.concat(esc(p.id), '" title="').concat(esc(p.name), '">').concat(esc(p.name), "</a>")).join("");
     } catch {
     }
@@ -2284,9 +2314,9 @@ const actions = {
     Player.playList(await randomSongs(), 0, { shuffle: true });
   },
   "mix-favorites": async () => {
-    var _a;
+    var _a2;
     const r = await API.call("getStarred2");
-    const songs = ((_a = r.starred2) == null ? void 0 : _a.song) || [];
+    const songs = ((_a2 = r.starred2) == null ? void 0 : _a2.song) || [];
     if (songs.length) Player.playList(songs, 0, { shuffle: true });
     else Player.playList(await randomSongs(), 0, { shuffle: true });
   },
@@ -2339,12 +2369,12 @@ const actions = {
   // After a page was opened from Now Playing, Now Playing's own history step is still there (same address, nothing to
   // see): step over it, so one tap goes back.
   back: () => {
-    var _a;
+    var _a2;
     if (UI.trail.length <= 1) {
       location.hash = "#/library";
       return;
     }
-    if (((_a = history.state) == null ? void 0 : _a.np) && $("#np").hidden) history.go(-2);
+    if (((_a2 = history.state) == null ? void 0 : _a2.np) && $("#np").hidden) history.go(-2);
     else history.back();
   },
   "np-view": (el) => UI.setNPView(el.dataset.view),
@@ -2390,9 +2420,9 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
-  if (e.key === " " && !e.target.closest("button, a")) {
+  if (e.key === " " && !e.target.closest("#menu, .sheet-wrap")) {
     e.preventDefault();
-    Player.toggle();
+    if (!e.repeat) Player.toggle();
   } else if (e.key === "ArrowRight" && e.shiftKey) Player.next();
   else if (e.key === "ArrowLeft" && e.shiftKey) Player.prev();
   else if (e.key === "/") {
@@ -2448,9 +2478,15 @@ $("#side-search").addEventListener("submit", (e) => {
 });
 $("#side-search input").addEventListener("input", debounce((e) => {
   const q = e.target.value.trim();
-  if (q.length >= 2) location.hash = "#/search?q=" + encodeURIComponent(q);
+  if (q.length < 2) return;
+  const h = "#/search?q=" + encodeURIComponent(q);
+  if (UI.route.name === "search" && location.hash !== h) {
+    history.replaceState(history.state, "", h);
+    UI.trail[UI.trail.length - 1] = h;
+    onHash();
+  } else location.hash = h;
 }, 400));
-window.addEventListener("hashchange", () => {
+function onHash() {
   if (!$("#np").hidden) {
     $("#np").hidden = true;
   }
@@ -2462,10 +2498,20 @@ window.addEventListener("hashchange", () => {
   UI.backTo = back ? UI.scrolls[h] || 0 : 0;
   UI.navs = (UI.navs || 0) + 1;
   UI.render();
+}
+window.addEventListener("hashchange", onHash);
+$("#np").addEventListener("click", (e) => {
+  const a = e.target.closest('a[href^="#/"]');
+  if (!a || e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
+  e.preventDefault();
+  UI.go(a.getAttribute("href"));
+});
+(_b = (_a = matchMedia("(min-width: 1001px)")).addEventListener) == null ? void 0 : _b.call(_a, "change", () => {
+  if (!$("#np").hidden) UI.setNPView(UI.npAsked || UI.npView);
 });
 window.addEventListener("popstate", (e) => {
-  var _a;
-  if (!((_a = e.state) == null ? void 0 : _a.np)) UI.closeNP(true);
+  var _a2;
+  if (!((_a2 = e.state) == null ? void 0 : _a2.np)) UI.closeNP(true);
 });
 window.addEventListener("resize", () => Menu.close());
 $("#main").addEventListener("scroll", () => {
@@ -2523,7 +2569,7 @@ $("#login-form").addEventListener("submit", async (e) => {
   }
 });
 function start() {
-  var _a, _b;
+  var _a2, _b2;
   $("#login").hidden = true;
   $("#app").hidden = false;
   paintIcons();
@@ -2553,15 +2599,15 @@ function start() {
   UI.syncPlayer();
   UI.loadSidebarPlaylists();
   UI.render();
-  (_b = (_a = window.Discover) == null ? void 0 : _a.onStart) == null ? void 0 : _b.call(_a);
+  (_b2 = (_a2 = window.Discover) == null ? void 0 : _a2.onStart) == null ? void 0 : _b2.call(_a2);
   if (window.Catalog) setTimeout(() => window.Catalog.ensure().catch(() => {
   }), 4e3);
 }
 {
   const fix = () => {
-    var _a;
+    var _a2;
     const ios = navigator.standalone === true, up = innerHeight > innerWidth;
-    const typing = /^(INPUT|TEXTAREA)$/.test(((_a = document.activeElement) == null ? void 0 : _a.tagName) || "");
+    const typing = /^(INPUT|TEXTAREA)$/.test(((_a2 = document.activeElement) == null ? void 0 : _a2.tagName) || "");
     const gap = ios && up && !typing ? Math.max(0, Math.min(200, screen.height - innerHeight)) : 0;
     document.documentElement.style.setProperty("--ios-gap", gap + "px");
   };

@@ -11,6 +11,8 @@ const Sleep = {
   mode: null,         // null | 'min' | 'song' | 'album'
   at: 0,              // minutes timer: when the music stops (Date.now() time)
   ending: false,      // inside Player.onEnded (repeat one + "end of this song")
+  stoppedAt: 0,       // when the timer last stopped the music (cleared by the next play)
+  _paused: false,     // what the last check saw: was the music paused?
   _t: null,
 
   ends() { return this.mode === 'song' || this.mode === 'album'; },
@@ -23,13 +25,17 @@ const Sleep = {
     return k * k;
   },
 
-  // Does the limit stop the music before this next song? ("end of this album": a song from another album, or none.)
-  blocks(next) {
+  // Does the limit stop the music before this next song ({ song, i } from peekNext)? "End of this album": a song from
+  // another album, none, or the queue starting over (Repeat All on a queue of one album).
+  blocks(nx) {
     if (this.mode === 'song') return true;
     if (this.mode !== 'album') return false;
     const c = Player.current();
-    return !next || !c?.albumId || next.albumId !== c.albumId;
+    return !nx?.song || !c?.albumId || nx.song.albumId !== c.albumId || nx.i <= Player.index;
   },
+  // Just stopped the music: a recovery already on its way (an error being checked, a skip after it) must not start it
+  // again. Over at the next play.
+  justStopped() { return !!this.stoppedAt && Date.now() - this.stoppedAt < 10000; },
 
   // "23 min", "end of song"…
   short() {
@@ -44,9 +50,22 @@ const Sleep = {
     return `Music stops in ${this.short()}`;
   },
 
-  set(what) {
-    if (!Player.current()) return;
+  // song: the song the menu was opened for.
+  set(what, song) {
+    const P = Player, c = P.current();
+    if (!c) return;
     clearTimeout(this._t); this._t = null;
+    this._paused = P.audio.paused;
+    // Chosen while that song was already crossfading into the next one: the end it meant is now.
+    if (typeof what !== 'number' && song && song !== c && P.fade?.old?._song === song && (what === 'song' || song.albumId !== c.albumId)) {
+      this.mode = what;
+      P.note(`sleep timer: set for the end of this ${what} during the crossfade, stopping now`);
+      P.stopFade(); clearTimeout(P.gapTimer); P.gapTimer = null;
+      this.forgetResumes();
+      P.ownPause = Date.now(); P.audio.pause(); P.seek(0); P.sync();
+      this.done();
+      return;
+    }
     if (typeof what === 'number') {
       this.mode = 'min'; this.at = Date.now() + what * MIN;
       toast(`Music will stop in ${what} min`);
@@ -57,7 +76,7 @@ const Sleep = {
       toast(what === 'song' ? 'Music will stop after this song' : 'Music will stop after this album');
       Player.note(`sleep timer: set for the end of this ${what}`);
       // Desktop may have scheduled the gapless switch to the next song already: undo that.
-      if (this.blocks(Player.peekNext()?.song)) { clearTimeout(Player.gapTimer); Player.gapTimer = null; }
+      if (this.blocks(Player.peekNext())) { clearTimeout(Player.gapTimer); Player.gapTimer = null; }
     }
     Player.applyVolume();
     this.paint();
@@ -89,15 +108,20 @@ const Sleep = {
   check() {
     if (this.mode !== 'min') return;
     if (this.left() > 0) {
+      this._paused = Player.audio.paused;
       if (!Player.volLocked && this.left() <= this.FADE * 1000 + 200) Player.applyVolume();
       this.paint();
       return;
     }
-    const P = Player;
-    if (P.audio.paused) {
-      // Paused by the listener (or the phone) when the time ran out: nothing to stop, and nothing starts again by itself.
-      P.note('sleep timer: time ran out while paused');
+    const P = Player, was = this._paused;
+    this._paused = P.audio.paused;
+    // Paused by the listener (or the phone) when the time ran out: nothing to stop, and nothing starts again by itself.
+    // The same when the time ran out unseen while paused (the computer asleep, the page frozen) and the listener has
+    // just pressed play: that play is theirs, after the timer.
+    if (P.audio.paused || was) {
+      P.note(`sleep timer: time ran out while paused${P.audio.paused ? '' : ' (seen at the next play)'}`);
       this.forgetResumes();
+      if (P.audio.paused) this.stoppedAt = Date.now();
       this.clear();
       return;
     }
@@ -124,10 +148,11 @@ const Sleep = {
   forgetResumes() {
     const P = Player;
     P.waitRadio = false; P.waitNet = null; clearTimeout(P._netJump);
-    P.interrupted = 0; P.resumeOnShow = false;
+    P.interrupted = 0; P.resumeOnShow = false; clearTimeout(P._callCheck);
   },
 
   done() {
+    this.stoppedAt = Date.now();
     this.clear();
     toast('Sleep timer: music paused');
   },
@@ -136,7 +161,7 @@ const Sleep = {
   badges() {
     if (!$('.p-sleep')) $('.p-dur', $('.p-scrub'))?.insertAdjacentHTML('afterend', '<button class="sleep-badge p-sleep" data-act="sleep-menu" hidden></button>');
     if (!$('.np-sleep')) $('.np-times .p-dur')?.insertAdjacentHTML('beforebegin', '<button class="sleep-badge np-sleep" data-act="sleep-menu" hidden></button>');
-    if (!$('.mini-sleep')) $('.p-now .p-meta')?.insertAdjacentHTML('afterend', '<button class="sleep-badge mini-sleep" data-act="sleep-menu" hidden></button>');
+    if (!$('.mini-sleep')) $('.p-now .p-art')?.insertAdjacentHTML('afterend', '<button class="sleep-badge mini-sleep" data-act="sleep-menu" hidden></button>');
     return $$('.sleep-badge');
   },
   paint() {
@@ -166,11 +191,12 @@ const Sleep = {
     const s = Player.current();
     if (!s) return;
     const items = [15, 30, 45, 60].map((n) => ({ key: 'sl-' + n, label: `${n} min`, run: () => this.set(n) }));
-    items.push({ key: 'sl-song', label: 'End of this song', run: () => this.set('song') });
-    if (s.albumId) items.push({ key: 'sl-album', label: 'End of this album', run: () => this.set('album') });
+    items.push({ key: 'sl-song', label: 'End of this song', run: () => this.set('song', s) });
+    if (s.albumId) items.push({ key: 'sl-album', label: 'End of this album', run: () => this.set('album', s) });
     if (this.mode) items.push('-', { key: 'sl-off', label: 'Turn Off Sleep Timer', icon: 'x', run: () => this.off() });
     Menu.open(anchor, items);
-    if (this.mode) this.grow(anchor, () => $('#menu').insertAdjacentHTML('afterbegin', `<div class="sleep-head">${icon('moon')}<span>${esc(this.sentence())}</span></div><hr>`));
+    // A heading says what this menu is (and, with a timer on, how long is left).
+    this.grow(anchor, () => $('#menu').insertAdjacentHTML('afterbegin', `<div class="sleep-head">${icon('moon')}<span>${esc(this.mode ? this.sentence() : 'Sleep timer')}</span></div><hr>`));
   },
 };
 
@@ -185,21 +211,23 @@ const Sleep = {
   P.tick = function () {
     if (Sleep.ends() && !this.volLocked && this.current()) {
       const nx = this.peekNext();
-      if (nx && Sleep.blocks(nx.song)) { clearTimeout(this.gapTimer); this.gapTimer = null; return; }
+      if (nx && Sleep.blocks(nx)) { clearTimeout(this.gapTimer); this.gapTimer = null; return; }
     }
     return tick.apply(this, arguments);
   };
 
   const next = P.next;
-  P.next = function (auto = false) {
+  P.next = function (auto = false, why) {
+    if (auto && Sleep.justStopped()) { this.note(`${why || 'ended'}: not moving on, the sleep timer has just stopped the music`); return; }
     if (auto && Sleep.ends() && this.queue.length) {
       const nx = this.peekNext();
-      if (Sleep.blocks(nx?.song)) { Sleep.stopAt(nx); return; }
+      if (Sleep.blocks(nx)) { Sleep.stopAt(nx); return; }
     }
     return next.apply(this, arguments);
   };
 
-  // Repeat one + "end of this song": onEnded starts the same song again with load(true); load it paused instead.
+  // Repeat one + "end of this song / album": onEnded starts the same song again with load(true); load it paused instead
+  // (with Repeat One the album never ends, so its end is the end of this song).
   const ended = P.onEnded;
   P.onEnded = function () {
     Sleep.ending = true;
@@ -207,7 +235,7 @@ const Sleep = {
   };
   const load = P.load;
   P.load = function (autoplay) {
-    if (autoplay && Sleep.ending && Sleep.mode === 'song' && this.repeat === 'one') {
+    if (autoplay && Sleep.ending && Sleep.ends() && this.repeat === 'one') {
       this.note('sleep timer: stopped at the end of the song (repeat one)');
       Sleep.forgetResumes();
       load.call(this, false);
@@ -226,6 +254,9 @@ const Sleep = {
     if (f < 1) this.els.forEach((el) => { el.volume = Math.max(0, Math.min(1, el.volume * f)); });
     return r;
   };
+
+  // The listener plays again: the timer's stop is over.
+  P.els.forEach((el) => el.addEventListener('play', () => { if (el === P.audio) Sleep.stoppedAt = 0; }));
 
   const time = P.onTime;
   P.onTime = function () {

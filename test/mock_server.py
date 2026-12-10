@@ -262,7 +262,7 @@ def lb2(s,u):
             "release_group_secondary_type":sec,"caa_id":None,"caa_release_mbid":None,"confidence":1}
         return s.send_json({"payload":{"releases":[rel("Saudade","Marta Fado",-5),rel("Fado Novo","Marta Fado",-12),rel("Glass Harbor II","Sal & Pimenta",-30,"EP"),
             rel("Lua Cheia","Lua Azul",21),rel("Northern Nights","The Northern Lights",-60),
-            rel("Radio Edit","Marta Fado",-3,"Single"),rel("Ao Vivo no Coliseu","Marta Fado",-8,"Album","Live")],"user_id":"modren12"}})
+            rel("Radio Edit","Marta Fado",-3,"Single"),rel("Ao Vivo no Coliseu","Marta Fado",-8,"Album",sec="Live")],"user_id":"modren12"}})
     return _lb(s,u)
 H.lb=lb2
 def mb(s,u):

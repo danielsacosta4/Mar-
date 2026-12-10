@@ -25,6 +25,9 @@ const isLossless = (s) => qualityOf(s)?.cls !== 'lossy';
 // so rated entries always get one (playsKnown): an entry without it comes from an older catalog, plays unknown.
 const RATED_KEEP = ['id', 'title', 'artist', 'artistId', 'album', 'albumId', 'coverArt', 'duration', 'track', 'discNumber', 'year', 'genre',
   'suffix', 'bitRate', 'bitDepth', 'samplingRate', 'replayGain', 'starred', 'userRating', 'musicBrainzId', 'played', 'playCount'];
+// Catalog songs can be a week old: a song Navidrome sent during this visit (Subsonic songs carry isDir) keeps its own
+// plays, stars and rating instead of taking the catalog's older ones.
+const fromCatalog = (list) => list.map((s) => { const live = Songs.get(s.id); return live && 'isDir' in live ? live : register([s])[0]; });
 const playsKnown = (s) => ({ ...Object.fromEntries(RATED_KEEP.filter((k) => s[k] != null).map((k) => [k, s[k]])), playCount: s.playCount || 0 });
 
 const Catalog = {
@@ -211,7 +214,7 @@ Object.assign(actions, {
     const best = rated.filter((s) => s.userRating === 5);
     const list = best.length >= 10 ? best : rated.filter((s) => s.userRating >= 4);
     if (!list.length) { toast('Rate some songs with 4 or 5 stars first'); return; }
-    Player.playList(list, 0, { shuffle: true });
+    Player.playList(fromCatalog(list), 0, { shuffle: true });
   },
 });
 
@@ -238,7 +241,7 @@ Object.assign(actions, {
 
 // Keys 1–5 rate the song that's playing; 0 clears.
 document.addEventListener('keydown', (e) => {
-  if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.metaKey || e.ctrlKey || e.altKey) return;
+  if ((/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && e.target.type !== 'range') || e.metaKey || e.ctrlKey || e.altKey) return;
   const s = Player.current();
   if (!s || !/^[0-5]$/.test(e.key)) return;
   run(() => Rating.set('song', s.id, +e.key));
@@ -412,7 +415,7 @@ View.collection = async (main, params, filter) => {
     window.Atlas?.mount($('#coll-atlas'));   // the globe (atlas.js)
     const top = (d.rated || []).filter((s) => s.userRating >= 4).sort((x, y) => y.userRating - x.userRating).slice(0, 20);
     if (top.length) {
-      $('#coll-rated').innerHTML = `<section class="section"><div class="section-head"><h2>Your Top Rated Songs</h2><a href="#" data-act="mix-top">Play your 5-star songs</a></div>${trackRows(register(top), { art: true, numbers: 'index' })}</section>`;
+      $('#coll-rated').innerHTML = `<section class="section"><div class="section-head"><h2>Your Top Rated Songs</h2><a href="#" data-act="mix-top">Play your 5-star songs</a></div>${trackRows(fromCatalog(top), { art: true, numbers: 'index' })}</section>`;
       markPlaying();
     }
   };

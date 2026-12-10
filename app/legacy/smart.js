@@ -33,12 +33,17 @@ const Smart = {
       sub: "Your most played songs this year",
       about: "Your most played songs this year, from ListenBrainz.",
       aboutNd: "Your most played songs, from Navidrome's play counts (all time: connect ListenBrainz in Settings to make it this year's).",
+      aboutNdLb: "Your most played songs, from Navidrome's play counts (all time: ListenBrainz has no plays from you this year yet).",
       empty: ["Nothing on repeat yet.", "Play some music and your most played songs will show up here."],
       count: (n, d) => n ? "Your ".concat(n, " most played songs").concat((d == null ? void 0 : d.source) === "lb" ? " this year" : "") : "Nothing on repeat yet"
     }
   },
   cache: /* @__PURE__ */ new Map(),
   // kind -> { at, p }
+  // Only the four kinds ("#/smart/constructor" is not a list).
+  infoFor(kind) {
+    return this.KINDS.includes(kind) ? this.info[kind] : null;
+  },
   get(kind) {
     const hit = this.cache.get(kind);
     if (hit && Date.now() - hit.at < this.TTL) return hit.p;
@@ -71,16 +76,16 @@ const Smart = {
     const since = Date.now() - 30 * this.DAY, out = [];
     for (let off = 0; off < 1e4; off += 100) {
       const page = await albums("newest", 100, off);
-      const fresh = page.filter((a) => a.created && Date.parse(a.created) >= since);
-      out.push(...fresh);
-      if (page.length < 100 || fresh.length < page.length) break;
+      out.push(...page.filter((a) => a.created && Date.parse(a.created) >= since));
+      if (page.length < 100 || page.some((a) => a.created && Date.parse(a.created) < since)) break;
     }
     return { albums: out.sort(this.newestFirst) };
   },
   newestFirst: (a, b) => String(b.created || "").localeCompare(String(a.created || "")),
   // Hearted songs come from Navidrome as they are now; rated ones from the Catalog (read once a week or after a scan).
   // Navidrome leaves out playCount and played for a song never played. A catalog entry without playCount comes from a
-  // catalog read before 1.9.2, which didn't keep plays: left out until the catalog is read again.
+  // catalog read before 1.9.2, which didn't keep plays: left out until the catalog is read again. The catalog's plays
+  // can be a week old, so the songs it calls forgotten are asked about again (once per visit: then they are live).
   async forgotten() {
     const cut = Date.now() - 182 * this.DAY;
     const [starred, cat] = await Promise.all([
@@ -98,7 +103,22 @@ const Smart = {
       if (live && "isDir" in live && !("isDir" in s)) by.set(id, live);
     }
     const when = (s) => s.played ? Date.parse(s.played) || 0 : 0;
-    const songs = [...by.values()].filter((s) => (s.starred || s.userRating >= 4) && (s.played ? when(s) < cut : !s.playCount)).sort((a, b) => when(a) - when(b) || String(a.artist || "").localeCompare(String(b.artist || "")) || String(a.album || "").localeCompare(String(b.album || "")) || (a.discNumber || 1) - (b.discNumber || 1) || (a.track || 0) - (b.track || 0));
+    const keep = (s) => s && (s.starred || s.userRating >= 4) && (s.played ? when(s) < cut : !s.playCount);
+    let list = [...by.values()].filter(keep);
+    const old = list.filter((s) => !("isDir" in s));
+    if (old.length) {
+      const fresh = /* @__PURE__ */ new Map();
+      let i = 0;
+      const ask = async () => {
+        while (i < old.length) {
+          const s = old[i++];
+          fresh.set(s.id, await API.call("getSong", { id: s.id }).then((r) => register([r.song])[0], (e) => e.code === 70 ? null : s));
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(6, old.length) }, ask));
+      list = list.map((s) => fresh.has(s.id) ? fresh.get(s.id) : s).filter(keep);
+    }
+    const songs = list.sort((a, b) => when(a) - when(b) || String(a.artist || "").localeCompare(String(b.artist || "")) || String(a.album || "").localeCompare(String(b.album || "")) || (a.discNumber || 1) - (b.discNumber || 1) || (a.track || 0) - (b.track || 0));
     return { songs: register(songs), partial: !cat };
   },
   // ListenBrainz knows this year's plays; without it, Navidrome's play counts (all time) from its most played albums.
@@ -114,7 +134,7 @@ const Smart = {
   },
   /* ---------- playing ---------- */
   async play(kind, shuffle) {
-    if (!this.info[kind]) return;
+    if (!this.infoFor(kind)) return;
     const d = await this.get(kind);
     let songs = d.songs || [];
     if (d.albums) {
@@ -151,19 +171,24 @@ const Smart = {
   section() {
     return '<section class="section smart-sec"><div class="section-head"><h2>Made from your library</h2></div>\n      <div class="mixes smart-mixes">'.concat(this.KINDS.map((k) => '<a class="mix" href="#/smart/'.concat(k, '" data-kind="').concat(k, '">\n        <div class="mix-collage"></div>\n        <span class="mix-kicker">Smart</span>\n        <span class="mix-title">').concat(esc(this.info[k].title), '</span>\n        <span class="mix-sub">').concat(esc(this.info[k].sub), "</span>\n      </a>")).join(""), "</div></section>");
   },
-  fillCard(main, kind) {
+  // used: covers already giving a tile its colour, so two tiles side by side don't take the same one.
+  fillCard(main, kind, used = /* @__PURE__ */ new Set()) {
     return this.get(kind).then((d) => {
       const el = $('.smart-mixes .mix[data-kind="'.concat(kind, '"]'), main);
       if (!(el == null ? void 0 : el.isConnected)) return;
       $(".mix-collage", el).innerHTML = this.collage(d);
       $(".mix-sub", el).textContent = this.info[kind].count(this.size(d), d);
-      const c = this.covers(d, 1)[0];
-      if (c) extractTint(API.cover(c, 300)).then((rgb) => setColour(el, rgb, "mix"));
+      const all = this.covers(d), c = all.find((x) => !used.has(x)) || all[0];
+      if (c) {
+        used.add(c);
+        extractTint(API.cover(c, 300)).then((rgb) => setColour(el, rgb, "mix"));
+      }
     }).catch(() => {
     });
   },
   fillCards(main) {
-    return Promise.all(["unplayed", "added", "forgotten"].map((k) => this.fillCard(main, k))).then(() => this.fillCard(main, "top"));
+    const used = /* @__PURE__ */ new Set();
+    return Promise.all(["unplayed", "added", "forgotten"].map((k) => this.fillCard(main, k, used))).then(() => this.fillCard(main, "top", used));
   },
   // Words after the artist in each song row ("12 plays this year", "last played March 2025").
   rowNotes(box, songs, text) {
@@ -181,13 +206,14 @@ const Smart = {
         span.className = "t-plays";
         sub.appendChild(span);
       }
-      span.textContent = " \xB7 " + t;
+      span.textContent = t + " \xB7 ";
+      if (span !== sub.firstChild) sub.insertBefore(span, sub.firstChild);
     });
   }
 };
 View.smart = async (main, params, kind) => {
   var _a;
-  const info = Smart.info[kind];
+  const info = Smart.infoFor(kind);
   if (!info) {
     main.innerHTML = '<div class="empty"><h3>There is no such list</h3><p><a href="#/library">Back to the Library</a></p></div>';
     return;
@@ -205,7 +231,7 @@ View.smart = async (main, params, kind) => {
   const n = Smart.size(d), body = $("#smart-body", main), art = $(".smart-art", main);
   art.classList.remove("skel");
   art.innerHTML = Smart.collage(d);
-  const about = kind === "top" && d.source !== "lb" ? info.aboutNd : info.about;
+  const about = kind === "top" && d.source !== "lb" ? LB.connected() ? info.aboutNdLb : info.aboutNd : info.about;
   const secs = (d.albums || d.songs || []).reduce((t, x) => t + (x.duration || 0), 0);
   $("#smart-meta", main).textContent = "".concat(about, " ").concat(plural(n, isAlbums ? "album" : "song")).concat(n ? " \xB7 " + fmtLong(secs) : "", ".");
   $$('[data-act^="smart-"]', main).forEach((b) => {
@@ -223,7 +249,7 @@ View.smart = async (main, params, kind) => {
     body.innerHTML = grid(d.albums.slice(0, MAX)) + (n > MAX ? '<p class="section-note">Showing the newest '.concat(MAX, " of ").concat(n, ".</p>") : "");
   } else {
     body.innerHTML = trackRows(d.songs, { art: true, numbers: "index" });
-    const month = (iso) => new Date(iso).toLocaleDateString(void 0, { month: "long", year: "numeric" });
+    const month = (iso) => new Date(iso).toLocaleDateString(void 0, { month: "short", year: "numeric" });
     if (kind === "top" && d.plays) Smart.rowNotes(body, d.songs, (s) => d.plays.has(s.id) ? "".concat(plural(d.plays.get(s.id), "play"), " this year") : "");
     if (kind === "forgotten") Smart.rowNotes(body, d.songs, (s) => s.played ? "last played ".concat(month(s.played)) : "never played");
   }

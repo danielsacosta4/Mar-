@@ -4,7 +4,8 @@
 # order, the folded repeats, the "not in your library" note, the time on each row, tapping a row (plays it, then the next
 # row's song), Play All, the links (Library, sidebar, Home), the albums shown without ListenBrainz or when it fails, and
 # the phone layout (back arrow clear of the title, nothing wider than the screen). Phone + computer, light + dark.
-import asyncio, sys, os, re
+import asyncio, sys, os, re, json
+from urllib.request import urlopen
 from playwright.async_api import async_playwright
 from browser import launch, phone, NAME
 SP=sys.argv[1] if len(sys.argv)>1 else 'test-output'; os.makedirs(SP, exist_ok=True); B=os.environ.get('MARE_URL','http://127.0.0.1:8765/')
@@ -27,7 +28,7 @@ async def main():
         async def run(name, mobile, scheme, full):
             print(f'== {name} ({NAME})')
             opts=phone(p) if mobile else dict(viewport={'width':1280,'height':860})
-            ctx=await br.new_context(color_scheme=scheme, **opts)
+            ctx=await br.new_context(color_scheme=scheme, service_workers='block', **opts)
             pg=await ctx.new_page()
             pg.on('console', lambda m: m.type=='error' and 'TUNNEL' not in m.text and 'Failed to load resource' not in m.text and errs.append(f'{name}: {m.text}'))
             pg.on('pageerror', lambda e: errs.append(f'{name} PAGEERR: {e}'))
@@ -57,6 +58,8 @@ async def main():
             check('each row in the right group', [r['g'] for r in rows]==GROUPS)
             check('titles', [r['t'] for r in rows]==TITLES)
             check('three plays in a row fold into one row "played 3 times"', rows and 'played 3 times' in rows[0]['times'] and not any(r['times'] for r in rows[1:]), rows[0]['times'] if rows else '')
+            seen=(await pg.evaluate("document.querySelector('.rp-list .t-times').innerText")).lower()
+            check('…written "×3" on a phone, "played 3 times" on a computer', seen==(' · ×3' if mobile else ' · played 3 times'), repr(seen))
             check('time of day on each row', all(re.search(r'\d{1,2}\D\d{2}', r['when']) for r in rows), [r['when'] for r in rows][:4])
             check('yesterday\'s first row says the time it was played (21:40)', len(rows)>3 and re.search(r'(21|9|09)\D40', rows[3]['when']), rows[3]['when'] if len(rows)>3 else '')
             check('earlier this week: the day too', len(rows)>6 and re.match(r'\D', rows[6]['when']) and rows[6]['when']!=rows[3]['when'], rows[6]['when'] if len(rows)>6 else '')
@@ -98,6 +101,27 @@ async def main():
             await pg.wait_for_timeout(400)
             check('the playing row is marked', await pg.locator('.rp-list .track.is-playing').count()>=1)
             await pg.evaluate("Player.audio.pause()")
+            if full and not mobile:
+                # Opened again in a new visit: the songs found last time are remembered, no question per song to the server.
+                n0=len(json.loads(urlopen(B+'__log').read()))
+                await pg.reload(); await pg.wait_for_selector('#app'); await pg.goto(B+'#/recent'); await pg.wait_for_selector('.rp-list .track', timeout=20000)
+                asked=[x for x in json.loads(urlopen(B+'__log').read())[n0:] if x=='getSong']
+                check('opened again after a reload: no getSong per row', not asked and await pg.locator('.rp-list .track').count()==len(IDS), f'{len(asked)} getSong')
+                # The server can't be reached: says so (not "none of your songs are in your library").
+                await pg.goto(B+'#/albums'); await pg.wait_for_selector('.grid .card', timeout=15000)   # (a reload on #/recent would find them all again)
+                await pg.evaluate("Object.keys(localStorage).filter(k=>k.startsWith('mare.m.')||k==='mare.recentSongs').forEach(k=>localStorage.removeItem(k))")
+                await pg.reload(); await pg.wait_for_selector('#app')
+                await pg.goto(B+'#/albums'); await pg.wait_for_selector('.grid .card', timeout=15000)
+                urlopen(B+'__down?1')
+                try:
+                    await pg.goto(B+'#/recent')
+                    await pg.wait_for_function("!document.querySelector('#rp-body .rp-skel')", timeout=30000)
+                    note=await pg.text_content('#rp-note')
+                    check('server unreachable: says it couldn\'t reach the server', 'Couldn\'t reach your server' in note, note)
+                finally: urlopen(B+'__down?0')
+                await pg.goto(B+'#/albums'); await pg.wait_for_selector('.grid .card', timeout=15000); await pg.goto(B+'#/recent')
+                await pg.wait_for_selector('.rp-list .track', timeout=20000)
+                check('…and once it answers, the songs are found again (nothing "not in your library" was kept)', await pg.locator('.rp-list .track').count()==len(IDS))
 
             # Ways in.
             await pg.goto(B+'#/library'); await pg.wait_for_selector('.lib-links [href="#/recent"]', timeout=5000)
@@ -113,7 +137,7 @@ async def main():
             await pg.goto(B+'#/');
             try: await pg.wait_for_selector('#home-rest .section-head [href="#/recent"]', timeout=15000); home=True
             except Exception: home=False
-            check('Home: "Song by song" beside See all on Recently Played', home and (await pg.text_content('#home-rest .section-head [href="#/recent"]')).strip()=='Song by song')
+            check('Home: "Song by song" beside See all on Recently Played', home and (await pg.text_content('#home-rest .section-head [href="#/recent"] .hl-long')).strip()=='Song by song')
             if full: await pg.locator('#home-rest .section-head [href="#/recent"]').scroll_into_view_if_needed(); await pg.screenshot(path=f'{SP}/r16-{name}-home-link.png')
 
             # Without ListenBrainz: Navidrome's recently played albums.

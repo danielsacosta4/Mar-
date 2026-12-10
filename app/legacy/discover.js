@@ -108,7 +108,11 @@ const Match = {
       store.set("m." + k, { t: Date.now(), id: s ? s.id : null });
       this.mem.set(k, s);
       return s;
-    }).catch(() => null);
+    }).catch(() => {
+      this.mem.delete(k);
+      this.failedAt = Date.now();
+      return null;
+    });
     this.mem.set(k, p);
     return p;
   },
@@ -632,13 +636,14 @@ async function lbPlaylistSongs(mbid) {
   return out;
 }
 View.settings = async (main) => {
-  const c = LB.cfg();
+  const c = LB.cfg(), route = UI.route;
   let server = "";
   try {
     const r = await API.call("ping");
     server = "".concat(r.type ? r.type[0].toUpperCase() + r.type.slice(1) : "Server", " ").concat(r.serverVersion || "").trim();
   } catch {
   }
+  if (UI.route !== route) return;
   main.innerHTML = '<h1 class="page-title">Settings</h1>\n    <section class="settings">\n      <div class="set-row"><div><h3>ListenBrainz</h3>\n        <p>'.concat(c.user ? "Connected as <b>".concat(esc(c.user), "</b>").concat(c.token ? "" : " (no token \u2014 Recommended Radio is off)") : "Not connected. Connect it for weekly playlists, top songs and recommendation radio.", '</p></div>\n        <div class="set-actions">').concat(c.user ? '<button class="btn" data-act="lb-connect">Change</button><button class="btn btn-ghost" data-act="lb-disconnect">Disconnect</button>' : '<button class="btn btn-primary" data-act="lb-connect">Connect</button>', '</div></div>\n      <div class="set-row"><div><h3>Navidrome</h3><p>Signed in as <b>').concat(esc(API.user), "</b>").concat(server ? " \xB7 ".concat(esc(server)) : "", '</p></div>\n        <div class="set-actions"><button class="btn btn-ghost" data-act="logout">Sign out</button></div></div>\n      <div class="set-row"><div><h3>Refresh recommendations</h3><p>ListenBrainz data is kept for a few hours. Refresh to load the newest playlists and stats now.</p></div>\n        <div class="set-actions"><button class="btn" data-act="lb-refresh">Refresh</button></div></div>\n      <p class="set-foot">Mar\xE9 ').concat(esc(window.MARE_VERSION || ""), "</p>\n    </section>");
 };
 function connectSheet() {
