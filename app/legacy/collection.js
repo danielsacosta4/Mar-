@@ -35,8 +35,11 @@ const RATED_KEEP = [
   "replayGain",
   "starred",
   "userRating",
-  "musicBrainzId"
+  "musicBrainzId",
+  "played",
+  "playCount"
 ];
+const playsKnown = (s) => ({ ...Object.fromEntries(RATED_KEEP.filter((k) => s[k] != null).map((k) => [k, s[k]])), playCount: s.playCount || 0 });
 const Catalog = {
   data: null,
   building: null,
@@ -100,7 +103,7 @@ const Catalog = {
           }
           if (hasGain(s)) a[12]++;
           if (!isLossless(s)) a[13]++;
-          if (s.userRating) rated.push(Object.fromEntries(RATED_KEEP.filter((k) => s[k] != null).map((k) => [k, s[k]])));
+          if (s.userRating) rated.push(playsKnown(s));
         }
         total += songs.length;
         offset += songs.length;
@@ -158,7 +161,7 @@ const Catalog = {
     const d = this.load();
     if (!d) return;
     d.rated = d.rated.filter((x) => x.id !== song.id);
-    if (n) d.rated.push({ ...Object.fromEntries(RATED_KEEP.filter((k) => song[k] != null).map((k) => [k, song[k]])), userRating: n });
+    if (n) d.rated.push({ ..."isDir" in song ? playsKnown(song) : Object.fromEntries(RATED_KEEP.filter((k) => song[k] != null).map((k) => [k, song[k]])), userRating: n });
     this.save();
   }
 };

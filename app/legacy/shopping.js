@@ -164,7 +164,9 @@ const Fresh = {
       type: x.release_group_primary_type || "",
       sec: x.release_group_secondary_type || "",
       cover: x.caa_id && x.caa_release_mbid ? "https://coverartarchive.org/release/".concat(x.caa_release_mbid, "/").concat(x.caa_id, "-250.jpg") : x.release_group_mbid ? caaGroup(x.release_group_mbid) : ""
-    })).filter((x) => x.id && x.title && !seen.has(x.id) && seen.add(x.id));
+      // Only albums and EPs (1.9.2): the feed also lists singles, live records, compilations and remixes, which
+      // swamped it (154 of 681 releases on the owner's account were plain albums or EPs).
+    })).filter((x) => x.id && x.title && (!x.type || x.type === "Album" || x.type === "EP") && !x.sec && !seen.has(x.id) && seen.add(x.id));
   },
   owned: /* @__PURE__ */ new Map(),
   // Is it in the library? (library albums by name + artist; cached for the session)

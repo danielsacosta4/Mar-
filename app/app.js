@@ -1,6 +1,6 @@
 /* Maré — a Navidrome (Subsonic / OpenSubsonic) web client. */
 'use strict';
-window.MARE_VERSION = '1.9.1';
+window.MARE_VERSION = '1.9.2';
 
 /* ================= Utilities ================= */
 
@@ -1789,7 +1789,9 @@ const UI = {
         || (n === 'playlists' && r.name === 'playlist') || (n === 'albums' && r.name === 'album' && !a.closest('.tabbar')) || (n === 'artists' && r.name === 'artist' && !a.closest('.tabbar'));
       a.classList.toggle('active', !!active);
     });
-    main.scrollTop = 0;
+    // Jump, don't glide: .main scrolls smoothly, and WebKit stops a glide when the page is replaced before it
+    // ends (cached pages), leaving the new page scrolled down.
+    main.style.scrollBehavior = 'auto'; main.scrollTop = 0; main.style.scrollBehavior = '';
     this.backButton(r, main);
     // Page turn: a short slide when the page changes (not when the same page refreshes).
     const path = r.name + '/' + (r.id || '');
@@ -1833,7 +1835,7 @@ const UI = {
     if (!y) return;
     const step = () => {
       if (location.hash !== h) return;
-      m.scrollTop = y;
+      m.style.scrollBehavior = 'auto'; m.scrollTop = y; m.style.scrollBehavior = '';
       if (Math.abs(m.scrollTop - y) > 4 && Date.now() - t0 < 3000) setTimeout(step, 100);
     };
     step();

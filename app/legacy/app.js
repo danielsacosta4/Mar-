@@ -1,5 +1,5 @@
 "use strict";
-window.MARE_VERSION = "1.9.1";
+window.MARE_VERSION = "1.9.2";
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const esc = (s) => String(s != null ? s : "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -2035,7 +2035,9 @@ const UI = {
       const active = n === r.name || n === "library" && !["home", "search"].includes(r.name) && a.closest(".tabbar") || n === "playlists" && r.name === "playlist" || n === "albums" && r.name === "album" && !a.closest(".tabbar") || n === "artists" && r.name === "artist" && !a.closest(".tabbar");
       a.classList.toggle("active", !!active);
     });
+    main.style.scrollBehavior = "auto";
     main.scrollTop = 0;
+    main.style.scrollBehavior = "";
     this.backButton(r, main);
     const path = r.name + "/" + (r.id || "");
     const turned = path !== this.lastPath;
@@ -2097,7 +2099,9 @@ const UI = {
     if (!y) return;
     const step = () => {
       if (location.hash !== h) return;
+      m.style.scrollBehavior = "auto";
       m.scrollTop = y;
+      m.style.scrollBehavior = "";
       if (Math.abs(m.scrollTop - y) > 4 && Date.now() - t0 < 3e3) setTimeout(step, 100);
     };
     step();

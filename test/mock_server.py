@@ -257,10 +257,12 @@ def lb2(s,u):
         return s.send_json({"payload":{"range":"all_time","listening_activity":[{"time_range":str(y),"listen_count":c,"from_ts":0,"to_ts":0} for y,c in sorted(ys.items())]}})
     if p.endswith('/fresh_releases'):
         today=_dt.date.today()
-        def rel(name,artist,days,typ='Album',rg=None): return {"release_name":name,"artist_credit_name":artist,"release_date":str(today+_dt.timedelta(days=days)),
-            "release_group_mbid":rg or ('rg-'+name.lower().replace(' ','-')),"release_mbid":'rel-'+name.lower().replace(' ','-'),"release_group_primary_type":typ,"caa_id":None,"caa_release_mbid":None,"confidence":1}
+        def rel(name,artist,days,typ='Album',rg=None,sec=None): return {"release_name":name,"artist_credit_name":artist,"release_date":str(today+_dt.timedelta(days=days)),
+            "release_group_mbid":rg or ('rg-'+name.lower().replace(' ','-')),"release_mbid":'rel-'+name.lower().replace(' ','-'),"release_group_primary_type":typ,
+            "release_group_secondary_type":sec,"caa_id":None,"caa_release_mbid":None,"confidence":1}
         return s.send_json({"payload":{"releases":[rel("Saudade","Marta Fado",-5),rel("Fado Novo","Marta Fado",-12),rel("Glass Harbor II","Sal & Pimenta",-30,"EP"),
-            rel("Lua Cheia","Lua Azul",21),rel("Northern Nights","The Northern Lights",-60)],"user_id":"modren12"}})
+            rel("Lua Cheia","Lua Azul",21),rel("Northern Nights","The Northern Lights",-60),
+            rel("Radio Edit","Marta Fado",-3,"Single"),rel("Ao Vivo no Coliseu","Marta Fado",-8,"Album","Live")],"user_id":"modren12"}})
     return _lb(s,u)
 H.lb=lb2
 def mb(s,u):
