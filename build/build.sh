@@ -6,6 +6,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 VER=${1:?usage: build/build.sh <version>}
 for f in app/*.js; do node --check "$f"; done
+# Studio's display (1.10) is fetched by studio.js the first time Studio opens: both halves must be there.
+for f in app/studio-display.js app/studio-display.css; do [[ -s $f ]] || { echo "$f is missing (Studio's display)" >&2; exit 1; }; done
 grep -q "MARE_VERSION = '$VER'" app/app.js || { echo "app/app.js says a different version than $VER" >&2; exit 1; }
 grep -q "VERSION = '$VER'" app/sw.js || { echo "app/sw.js says a different version than $VER" >&2; exit 1; }
 # Every stylesheet and script in index.html carries ?v=<version>, so proxies and browsers can't serve last
@@ -17,7 +19,7 @@ stale=$(grep -v "?v=$VER\"" <<<"$refs" || true)
 # index.html loads on such phones. Commit it: the installer only downloads the repository.
 rm -rf app/legacy; mkdir -p app/legacy
 ESB=(npx --yes esbuild@0.24.0)
-for f in app.js discover.js extras.js collection.js shopping.js timemachine.js moments.js atlas.js recent.js sleep.js smart.js; do
+for f in app.js discover.js extras.js collection.js shopping.js timemachine.js moments.js atlas.js recent.js sleep.js smart.js studio.js; do
   "${ESB[@]}" "app/$f" --target=safari12 --log-level=warning --legal-comments=inline --outfile="app/legacy/$f"
 done
 "${ESB[@]}" app/app.css --target=safari12 --log-level=warning --outfile=app/legacy/app.css

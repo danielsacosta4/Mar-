@@ -102,6 +102,14 @@ async def main():
         al=albums[0]
         await pg.goto(B+'#/album/'+al['id']); await pg.wait_for_selector('.track'); await pg.wait_for_timeout(500)
         await close_sheet(pg)
+        if os.environ.get('MARE_STUDIO')=='1':
+            # 1.10: Studio opened (and closed) once before the songs, so every song below plays through Web Audio. Needs
+            # Maré and Navidrome on one address (MARE_URL and MARE_NAVIDROME both the same proxy, as Caddy does it).
+            await pg.keyboard.press('s'); await pg.wait_for_timeout(2500)
+            on=await pg.evaluate("!!(window.MareAudio && MareAudio.on && MareAudio.ctx.state==='running')")
+            await pg.keyboard.press('Escape'); await pg.wait_for_timeout(500)
+            print('  Studio opened and closed once; sound path on:', on)
+            if not on: bad.append('studio sound path')
         await pg.click('.track >> nth=0')
         await pg.evaluate("""window.__ev=[]; window.__toasts=[]; const tt=window.toast; window.toast=(m)=>{__toasts.push(m); return tt(m)};
           Player.els.forEach(el=>['error','stalled'].forEach(ev=>el.addEventListener(ev,()=>__ev.push(ev+(ev==='error'?' '+(el.error&&el.error.code):'')+'@'+Math.round(Player.pos())))))""")
@@ -123,6 +131,11 @@ async def main():
         st=await pg.evaluate("({i:Player.index, pos:Math.round(Player.pos()), paused:Player.audio.paused})")
         ok=st['i']==i0+1 and st['pos']>=3 and not st['paused']; print(f"  end of song -> next by itself: {'ok' if ok else 'PROBLEM'} {st}")
         if not ok: bad.append('song end')
+        if os.environ.get('MARE_STUDIO')=='1':
+            lv=await pg.evaluate("""new Promise((r)=>{ const an=MareAudio.ctx.createAnalyser(), b=new Float32Array(2048); MareAudio.out.connect(an); let m=0, n=0;
+              const id=setInterval(()=>{ an.getFloatTimeDomainData(b); let s=0; for(const x of b) s+=x*x; m=Math.max(m,Math.sqrt(s/b.length)); if(++n>15){ clearInterval(id); r([m, Player.els.every(e=>!!e._gain), Player.els.map(e=>e.volume)]); } },60); })""")
+            ok=lv[0]>0.01 and lv[1] and all(v==1 for v in lv[2]); print(f"  heard through the sound path: {'ok' if ok else 'PROBLEM'} (level {lv[0]:.3f}, both players routed {lv[1]}, volumes {lv[2]})")
+            if not ok: bad.append('studio sound')
         print('  events:', (await pg.evaluate("__ev"))[:8], '| messages:', (await pg.evaluate("__toasts"))[:3])
         print('  log:', [x[:60] for x in await pg.evaluate("(store.get('playlog')||[]).map(x=>x.why).reverse()")][:10])
         if errs: print('  page errors:', errs[:2])

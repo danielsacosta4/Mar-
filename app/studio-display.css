@@ -1,0 +1,8 @@
+/* STAND-IN for the Studio display's styles: replaced by the real display bundle. */
+.sd { position: absolute; inset: 0; display: grid; place-content: center; gap: 16px; padding: 48px; color: #f3efe6; --sd-tint: #d8402b; }
+.sd-q { margin: 0; font: 700 13px var(--font); text-transform: uppercase; letter-spacing: .14em; opacity: .7; }
+.sd-title { margin: 0; font: 800 clamp(48px, 8vw, 120px)/.9 var(--font-display); font-stretch: 62%; text-transform: uppercase; }
+.sd-sub { margin: 0; font: italic 22px var(--font-serif); opacity: .8; }
+.sd-bar { width: min(80vw, 900px); height: 18px; border: 2px solid #f3efe6; }
+.sd-bar i { display: block; height: 100%; width: 0; background: var(--sd-tint); }
+.sd-db { margin: 0; font: 700 13px var(--font); letter-spacing: .1em; font-variant-numeric: tabular-nums; }
