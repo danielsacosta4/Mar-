@@ -608,6 +608,31 @@ uses `LANG=C.UTF-8` to avoid locale noise.
   User-Agent), listening story (server ledger), Maré Connect (savePlayQueueByIndex + reportPlayback first; SSE service later;
   Caddy's `encode` stalls event streams and must skip /connect/*).
   **Fixes from review and audits (same release):** sleep timer stops with Repeat All / Repeat One in album mode, ignores a time that ran out unseen while paused and any recovery already on its way (`Sleep.justStopped`); Forgotten Favourites asks Navidrome about the songs a week-old catalog calls forgotten; Recently Played remembers its songs (`mare.recentSongs`) and says when the server didn't answer; Space always plays/pauses; Settings / Your Year don't draw over a newer page; Now Playing links go through `UI.go` (no hidden NP step for Back); one growing list on the Songs page (`trackRows` `into`); phone/desktop layout fixes around the moon, quality label and narrow screens. test_round17 covers the desktop ones.
+  1.9.2 was never released alone: it ships inside 1.10.0 (the owner: "release them together").
+
+- **1.10.0** "Studio" (with 1.9.2's extras). **Studio** (computers only; Now Playing button, S key, the playing song's menu):
+  full-screen meters to leave running for hours on an OLED or plasma TV. The first open builds `MareAudio` (players → own
+  gain → tap → volume → speakers, inside that click); iPhone / iPad / touch never get it. The display is one large
+  instrument at a time beside the title and the integrated loudness: VU pair (reference = `info().lufs` + 3 when ReplayGain
+  gives a loudness; otherwise automatic: first pick after 3 s once gated I ≥ −30 LUFS for 1.5 s, then re-picked when it is
+  ≥ 3 dB off, at most once per 10 s, needle glides; `vuRef` option), goniometer (RTW half-circle fold, "S ×2"), loudness
+  ring (M/S, true peak, LRA, −14 target; waits for 60 s of history), spectrum analyser, and the whole-song score (axis
+  grows 90 s → 3/6/12/24 min → song). Always on: true peak ("N > −1 dBTP · M AT 0", clips kept when space is short) and
+  one OUT OF PHASE flag (opposite polarity within ~0.5 s, uncorrelated noise never). The album colour tints the rule,
+  the VU band, the traces. Burn-in: everything drifts slowly, layouts and anchors take turns (L/C/R/T/B, number side,
+  sleeve position), title-safe 5% margins, dimmer centre/phone text, cover ≤ sRGB 194 for ~24 s per song, 35% after
+  120 s paused; `Studio.busy` marks song changes. **How it was made:** the owner rejected the first Sleeve version
+  ("a lot of burn-in", "AI slop"); three professional reviewers (art director, mastering engineer, OLED/plasma display
+  engineer, all agents) judged three new prototypes (Tide / One instrument / Meter bridge); the owner chose "One
+  instrument" with the fixes; seven judging rounds later each judge scored it 8+ in their own area (48 / 48 / 47 of 60;
+  published as claude.ai/artifact/AiypguNAwrNWXuGTSeQwv8, which the owner approved). The burn gate it passes
+  (the display engineer's burncheck.py, 17 rules, simulated 4 h at ×10): three evening runs with 64-px patch wear red
+  ≤ +0.020 on average and ≤ +0.022 each (got .017 / .017 / .019), blue ≤ .022, green ≤ .027; album, phone (390×844)
+  and paused all 17/0; no sample gap over 15 s; phone row / column striping ≤ 10% (got 9.1 / 5.2%). Test signals:
+  1 kHz sine at −23 dBFS reads −23.0 LUFS / dBTP, pink −17.43 LUFS and flat. The design lives outside the repo; build/
+  studio.py turns its index.html into app/studio-display.js/.css (this release: the design's v23; its later v24 phone
+  change made striping worse and was not used). Calls on the iPhone left as in 1.9.1 (the owner: "leave calls as they
+  are"; the music comes back when Maré is opened again after a call).
 
 ## Roadmap (agreed with the owner; each needs a plan + go-ahead first)
 
