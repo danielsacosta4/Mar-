@@ -35,7 +35,10 @@ async def main():
         await pg.evaluate("window.__hid=false; document.dispatchEvent(new Event('visibilitychange'))"); await pg.wait_for_timeout(1500)
         print('back on screen:', await pg.evaluate("(store.get('playlog')||[]).slice(0,3).map(x=>x.why)"), '| flag:', await pg.evaluate("Player.lockedNudge"))
         # Saved ahead: copies exist, but online playback comes from the server.
-        await pg.wait_for_function("(async()=>(await (await caches.open('mare-ahead')).keys()).length>=2)()", timeout=20000)
+        # (wait_for_function would take the Promise itself as true: ask until the copies are there)
+        for _ in range(80):
+            if await pg.evaluate("(async()=>(await (await caches.open('mare-ahead')).keys()).length)()")>=2: break
+            await pg.wait_for_timeout(250)
         keys=await pg.evaluate("(async()=>(await (await caches.open('mare-ahead')).keys()).map(r=>new URL(r.url).pathname))()")
         print('ahead saved at download quality:', [x for x in get('__log') if x.startswith('stream so1_3')][:1])
         n0=len(get('__log'))

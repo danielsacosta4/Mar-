@@ -34,16 +34,17 @@ printf "window.MARE_VERSION = '1.0.0';\n" > "$R/var/www/mare/app.js"
 printf 'old caddyfile\n' > "$R/etc/caddy/Caddyfile"
 printf 'NAVIDROME=http://127.0.0.1:4533\nMARE_VERSION=1.0.0\n' > "$R/etc/mare.conf"
 
-python3 -m http.server 8791 --bind 127.0.0.1 --directory "$G" >/dev/null 2>&1 & P1=$!
+GH_PORT=${MARE_SU_PORT:-8791}; HP=$((GH_PORT + 1))
+python3 -m http.server $GH_PORT --bind 127.0.0.1 --directory "$G" >/dev/null 2>&1 & P1=$!
 ( cd "$R/var/www" && exec python3 -c "
 import http.server, functools, os
 class H(http.server.SimpleHTTPRequestHandler):
     def translate_path(self, p): return os.path.join('$R/var/www/mare', p.split('?')[0].lstrip('/'))
     def log_message(self, *a): pass
-http.server.ThreadingHTTPServer(('127.0.0.1', 8792), H).serve_forever()" ) & P2=$!
+http.server.ThreadingHTTPServer(('127.0.0.1', $HP), H).serve_forever()" ) & P2=$!
 sleep 1
-export MARE_ROOT=$R MARE_RAW=http://127.0.0.1:8791/raw MARE_SOURCE=http://127.0.0.1:8791/src.tgz
-export MARE_HEALTH_URL=http://127.0.0.1:8792/app.js MARE_HEALTH_WAIT=0.2
+export MARE_ROOT=$R MARE_RAW=http://127.0.0.1:$GH_PORT/raw MARE_SOURCE=http://127.0.0.1:$GH_PORT/src.tgz
+export MARE_HEALTH_URL=http://127.0.0.1:$HP/app.js MARE_HEALTH_WAIT=0.2
 UPD=$R/usr/local/bin/mare-update
 
 echo "== first install of the updater (what the host command leaves behind): apply release 5.0.0"

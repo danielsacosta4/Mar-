@@ -151,10 +151,12 @@ View.year = async (main, params, yArg) => {
     main.innerHTML = '<h1 class="page-title">Your Year</h1><div class="empty"><h3>Connect ListenBrainz</h3><p>Your year in music is built from your ListenBrainz listening history.</p><button class="btn btn-primary" data-act="lb-connect">Connect ListenBrainz</button></div>';
     return;
   }
+  const route = UI.route;
   const years = await Listens.years();
+  if (UI.route !== route) return;   // another page was opened meanwhile
   const now = new Date().getFullYear();
   const y = +yArg || years.find((x) => x < now) || years[0] || now;
-  const live = () => UI.route.name === 'year' && (+UI.route.id || y) === y;
+  const live = () => UI.route === route;
   const chips = `<div class="chips year-chips">${years.map((x) => `<a class="chip${x === y ? ' on' : ''}" href="#/year/${x}">${x}</a>`).join('')}</div>`;
   main.innerHTML = `<header class="masthead"><h1 class="mast-title cond">${y}</h1><div class="mast-issue"><span class="label">Your year in music</span><span class="when" id="year-when">${y === now ? 'So far this year' : ''}</span></div></header>
     ${chips}<p class="section-note" id="year-progress">Reading your ${y} listening history from ListenBrainz…</p><div id="year-body"></div>`;

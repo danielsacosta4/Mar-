@@ -35,8 +35,15 @@ const RATED_KEEP = [
   "replayGain",
   "starred",
   "userRating",
-  "musicBrainzId"
+  "musicBrainzId",
+  "played",
+  "playCount"
 ];
+const fromCatalog = (list) => list.map((s) => {
+  const live = Songs.get(s.id);
+  return live && "isDir" in live ? live : register([s])[0];
+});
+const playsKnown = (s) => ({ ...Object.fromEntries(RATED_KEEP.filter((k) => s[k] != null).map((k) => [k, s[k]])), playCount: s.playCount || 0 });
 const Catalog = {
   data: null,
   building: null,
@@ -100,7 +107,7 @@ const Catalog = {
           }
           if (hasGain(s)) a[12]++;
           if (!isLossless(s)) a[13]++;
-          if (s.userRating) rated.push(Object.fromEntries(RATED_KEEP.filter((k) => s[k] != null).map((k) => [k, s[k]])));
+          if (s.userRating) rated.push(playsKnown(s));
         }
         total += songs.length;
         offset += songs.length;
@@ -158,7 +165,7 @@ const Catalog = {
     const d = this.load();
     if (!d) return;
     d.rated = d.rated.filter((x) => x.id !== song.id);
-    if (n) d.rated.push({ ...Object.fromEntries(RATED_KEEP.filter((k) => song[k] != null).map((k) => [k, song[k]])), userRating: n });
+    if (n) d.rated.push({ ..."isDir" in song ? playsKnown(song) : Object.fromEntries(RATED_KEEP.filter((k) => song[k] != null).map((k) => [k, song[k]])), userRating: n });
     this.save();
   }
 };
@@ -249,7 +256,7 @@ Object.assign(actions, {
       toast("Rate some songs with 4 or 5 stars first");
       return;
     }
-    Player.playList(list, 0, { shuffle: true });
+    Player.playList(fromCatalog(list), 0, { shuffle: true });
   }
 });
 {
@@ -271,7 +278,7 @@ Object.assign(actions, {
   };
 }
 document.addEventListener("keydown", (e) => {
-  if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && e.target.type !== "range" || e.metaKey || e.ctrlKey || e.altKey) return;
   const s = Player.current();
   if (!s || !/^[0-5]$/.test(e.key)) return;
   run(() => Rating.set("song", s.id, +e.key));
@@ -443,7 +450,7 @@ View.collection = async (main, params, filter) => {
     (_a = window.Atlas) == null ? void 0 : _a.mount($("#coll-atlas"));
     const top = (d.rated || []).filter((s) => s.userRating >= 4).sort((x, y) => y.userRating - x.userRating).slice(0, 20);
     if (top.length) {
-      $("#coll-rated").innerHTML = '<section class="section"><div class="section-head"><h2>Your Top Rated Songs</h2><a href="#" data-act="mix-top">Play your 5-star songs</a></div>'.concat(trackRows(register(top), { art: true, numbers: "index" }), "</section>");
+      $("#coll-rated").innerHTML = '<section class="section"><div class="section-head"><h2>Your Top Rated Songs</h2><a href="#" data-act="mix-top">Play your 5-star songs</a></div>'.concat(trackRows(fromCatalog(top), { art: true, numbers: "index" }), "</section>");
       markPlaying();
     }
   };

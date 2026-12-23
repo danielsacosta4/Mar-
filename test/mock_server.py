@@ -31,6 +31,15 @@ for i,n in enumerate(names):
         recordLabels=[{"name":"Valentim de Carvalho"}] if i%3==2 else None,releaseDate={"year":1975+i*4,"month":3,"day":14} if i%3==2 else None,
         releaseTypes=[["Album","EP","Single"][i%3]],played="2026-10-09T21:00:00Z" if i%2 else None,
         userRating={2:5,4:4,7:3}.get(i)))
+# 1.9.2 smart playlists: when each album was added (Navidrome's album "created"; two in the last 30 days, one just
+# outside), two albums never played (al6 at 0, al8 with no playCount at all, as Navidrome leaves it out), and when each
+# played song was last played (some over six months ago, the rest in the last few weeks).
+_now=time.time(); _iso=lambda t: time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime(t))
+for i,a in enumerate(albums):
+    a['created']={11:_iso(_now-3*86400),10:_iso(_now-12*86400),9:_iso(_now-45*86400)}.get(i,a['songs'][0]['created'])
+    for t,x in enumerate(a['songs'],1):
+        if x['playCount']: x['played']="2025-01-15T20:00:00Z" if (i+t)%3==0 else _iso(_now-((i+t)%20+1)*86400)
+albums[6]['playCount']=0; albums[6].pop('played',None); albums[8]['playCount']=None
 # Credits on one album, as Navidrome reports them (OpenSubsonic "contributors").
 for s in albums[2]['songs']:
     s['contributors']=[{"role":"composer","artist":{"id":"c1","name":"Amália Rodrigues"}},{"role":"performer","subRole":"portuguese guitar","artist":{"id":"c2","name":"Rui Lourenço"}},{"role":"producer","artist":{"id":"c3","name":"Pedro Lima"}}]
@@ -87,7 +96,8 @@ class H(SimpleHTTPRequestHandler):
             t=q['type']; L=albums[:]
             if t=='random': random.shuffle(L)
             elif t=='alphabeticalByName': L.sort(key=lambda a:a['name'])
-            elif t=='frequent': L.sort(key=lambda a:-a['playCount'])
+            elif t=='frequent': L.sort(key=lambda a:-(a.get('playCount') or 0))
+            elif t=='newest': L.sort(key=lambda a:a['created'],reverse=True)
             elif t=='highest': L.sort(key=lambda a:-(a.get('userRating') or 0))
             elif t=='recent': L=L[3:9]
             elif t=='starred': L=[a for a in L if a.get('starred')]
@@ -206,7 +216,9 @@ H.lb=lb
 import datetime as _dt
 SCAN={'until':0,'n':0}
 LISTENS=[]
-_r=random.Random(7); _d=_dt.datetime(2024,1,1,12); _end=_dt.datetime.now()-_dt.timedelta(days=1)
+# The last 7 days (today and the six before) hold a fixed set instead (RECENT below, for Recently Played / test_round16).
+_now=_dt.datetime.now(); _mid=_now.replace(hour=0,minute=0,second=0,microsecond=0)
+_r=random.Random(7); _d=_dt.datetime(2024,1,1,12); _end=_mid-_dt.timedelta(days=6)
 while _d<_end:
     for k in range(_r.randint(0,5)):
         x=_r.choice(songs[:40]+songs[:16])
@@ -221,6 +233,16 @@ while _d<_end:      # evenings: a different crowd from the noon listens
         x=songs[16+(_d.toordinal()*3+k*7)%24]
         LISTENS.append({"listened_at":int((_d+_dt.timedelta(minutes=9*k)).timestamp()),"track_metadata":{"artist_name":x['artist'],"track_name":x['title'],"release_name":x['album']}})
     _d+=_dt.timedelta(days=1)
+# Recently Played (#/recent): newest first. None = a song that isn't in the library. Today's plays are spread between
+# midnight and now; the other days at fixed times. Song ids are so<album>_<track>.
+SID0={x['id']:x for x in songs}
+RECENT=[(0,.9,'so1_3'),(0,.8,'so1_3'),(0,.7,'so1_3'),(0,.6,None),(0,.5,'so2_1'),(0,.4,'so4_2'),
+        (1,(21,40),'so3_4'),(1,(21,30),'so5_1'),(1,(21,20),None),(1,(21,10),'so6_2'),
+        (3,(20,15),'so7_1'),(3,(20,5),'so8_5'),(5,(9,30),'so9_2'),(5,(9,20),'so0_1')]
+for _back,_t,_id in RECENT:
+    _at=_mid+(_now-_mid)*_t if _back==0 else _mid-_dt.timedelta(days=_back)+_dt.timedelta(hours=_t[0],minutes=_t[1])
+    x=SID0.get(_id) or {'artist':'Nobody Here','title':'Phantom Signal %d'%_back,'album':'Not In The Library'}
+    LISTENS.append({"listened_at":int(_at.timestamp()),"track_metadata":{"artist_name":x['artist'],"track_name":x['title'],"release_name":x['album']}})
 LISTENS.sort(key=lambda l:-l['listened_at'])
 _lb=lb
 def lb2(s,u):
@@ -235,10 +257,12 @@ def lb2(s,u):
         return s.send_json({"payload":{"range":"all_time","listening_activity":[{"time_range":str(y),"listen_count":c,"from_ts":0,"to_ts":0} for y,c in sorted(ys.items())]}})
     if p.endswith('/fresh_releases'):
         today=_dt.date.today()
-        def rel(name,artist,days,typ='Album',rg=None): return {"release_name":name,"artist_credit_name":artist,"release_date":str(today+_dt.timedelta(days=days)),
-            "release_group_mbid":rg or ('rg-'+name.lower().replace(' ','-')),"release_mbid":'rel-'+name.lower().replace(' ','-'),"release_group_primary_type":typ,"caa_id":None,"caa_release_mbid":None,"confidence":1}
+        def rel(name,artist,days,typ='Album',rg=None,sec=None): return {"release_name":name,"artist_credit_name":artist,"release_date":str(today+_dt.timedelta(days=days)),
+            "release_group_mbid":rg or ('rg-'+name.lower().replace(' ','-')),"release_mbid":'rel-'+name.lower().replace(' ','-'),"release_group_primary_type":typ,
+            "release_group_secondary_type":sec,"caa_id":None,"caa_release_mbid":None,"confidence":1}
         return s.send_json({"payload":{"releases":[rel("Saudade","Marta Fado",-5),rel("Fado Novo","Marta Fado",-12),rel("Glass Harbor II","Sal & Pimenta",-30,"EP"),
-            rel("Lua Cheia","Lua Azul",21),rel("Northern Nights","The Northern Lights",-60)],"user_id":"modren12"}})
+            rel("Lua Cheia","Lua Azul",21),rel("Northern Nights","The Northern Lights",-60),
+            rel("Radio Edit","Marta Fado",-3,"Single"),rel("Ao Vivo no Coliseu","Marta Fado",-8,"Album",sec="Live")],"user_id":"modren12"}})
     return _lb(s,u)
 H.lb=lb2
 def mb(s,u):
@@ -470,4 +494,15 @@ def do_GET3(s):
         while STATE.get('hangapi'): time.sleep(0.2)
     return _get3(s)
 H.do_GET=do_GET3
+# 1.10: /__studio-burn = Maré's page plus test/studio_burn.js, which signs in, plays and opens Studio by itself (for the
+# Studio design's burn-in checker, which loads one address and drives the songs through window.__studio.newSong).
+_get4=H.do_GET
+def do_GET4(s):
+    u=urlparse(s.path)
+    if u.path in ('/__studio-burn','/__studio-burn.js'):
+        if u.path.endswith('.js'): b=open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'studio_burn.js'),'rb').read(); ct='text/javascript'
+        else: b=open(os.path.join(ROOT,'index.html')).read().replace('</body>','<script src="/__studio-burn.js"></script>\n</body>').encode(); ct='text/html; charset=utf-8'
+        s.send_response(200); s.send_header('Content-Type',ct); s.send_header('Cache-Control','no-cache'); s.send_header('Content-Length',str(len(b))); s.end_headers(); return s.wfile.write(b)
+    return _get4(s)
+H.do_GET=do_GET4
 ThreadingHTTPServer(('127.0.0.1',int(os.environ.get('MARE_MOCK_PORT','8765'))),H).serve_forever()

@@ -3,6 +3,10 @@ from playwright.async_api import async_playwright
 from browser import launch, WEBKIT
 SP=sys.argv[1] if len(sys.argv)>1 else 'test-output'; os.makedirs(SP, exist_ok=True); B=os.environ.get('MARE_URL','http://127.0.0.1:8765/')
 # Round 5: the shopping list (new releases, discographies via MusicBrainz, missing albums) and the time machine.
+problems=[]
+def check(label, ok, extra=''):
+    print(('  ok      ' if ok else '  FAIL    ')+label+(f'  {extra}' if extra else ''))
+    if not ok: problems.append(label)
 async def main():
     async with async_playwright() as p:
         br=await launch(p, args=['--autoplay-policy=no-user-gesture-required'])
@@ -31,8 +35,12 @@ async def main():
             # New releases
             await pg.goto(B+'#/new'); await pg.wait_for_selector('#new-list .section', timeout=20000)
             print(name,'new releases:', await pg.locator('#new-list .section-head h2').all_text_contents(), 'cards', await pg.locator('#new-list .card').count(), 'owned', await pg.locator('#new-list .card:not(.missing-card)').count())
+            titles=await pg.locator('#new-list .card').all_text_contents()
+            check(f'{name}: 5 new releases (albums and EPs only)', len(titles)==5, str(len(titles)))
+            check(f'{name}: no single ("Radio Edit") and no live album ("Ao Vivo no Coliseu")', not any('Radio Edit' in t or 'Ao Vivo' in t for t in titles))
             await pg.goto(B+'#/new?show=missing'); await pg.wait_for_selector('#new-list .section', timeout=20000)
-            print(name,'new, missing only:', await pg.locator('#new-list .card').count())
+            n=await pg.locator('#new-list .card').count()
+            print(name,'new, missing only:', n); check(f'{name}: 4 of them not in the library', n==4, str(n))
             # Shopping list + hide
             await pg.goto(B+'#/shopping'); await pg.wait_for_function("document.querySelector('#shop-progress') && !/Checking/.test(document.querySelector('#shop-progress').textContent)", timeout=60000)
             print(name,'shopping:', await pg.text_content('#shop-progress'))
@@ -54,4 +62,6 @@ async def main():
         await run('mob',390,844,'dark')
         print('ERRORS:', errs or 'none')
         await br.close()
+    print('RESULT:', 'OK' if not problems else f'{len(problems)} FAILED: '+'; '.join(problems))
+    sys.exit(1 if problems else 0)
 asyncio.run(main())

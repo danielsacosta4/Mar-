@@ -21,8 +21,14 @@ const isLossless = (s) => qualityOf(s)?.cls !== 'lossy';
 // Navidrome only reports quality per song, so Maré reads the song list once (500 at a time), keeps a summary per
 // album in localStorage and reads again only after Navidrome has rescanned the library (or after a week).
 
+// 1.9.2: 'played' and 'playCount' too, for Forgotten Favourites (smart.js). Navidrome leaves playCount out when it is 0,
+// so rated entries always get one (playsKnown): an entry without it comes from an older catalog, plays unknown.
 const RATED_KEEP = ['id', 'title', 'artist', 'artistId', 'album', 'albumId', 'coverArt', 'duration', 'track', 'discNumber', 'year', 'genre',
-  'suffix', 'bitRate', 'bitDepth', 'samplingRate', 'replayGain', 'starred', 'userRating', 'musicBrainzId'];
+  'suffix', 'bitRate', 'bitDepth', 'samplingRate', 'replayGain', 'starred', 'userRating', 'musicBrainzId', 'played', 'playCount'];
+// Catalog songs can be a week old: a song Navidrome sent during this visit (Subsonic songs carry isDir) keeps its own
+// plays, stars and rating instead of taking the catalog's older ones.
+const fromCatalog = (list) => list.map((s) => { const live = Songs.get(s.id); return live && 'isDir' in live ? live : register([s])[0]; });
+const playsKnown = (s) => ({ ...Object.fromEntries(RATED_KEEP.filter((k) => s[k] != null).map((k) => [k, s[k]])), playCount: s.playCount || 0 });
 
 const Catalog = {
   data: null,
@@ -72,7 +78,7 @@ const Catalog = {
           if (s.created) { const m = String(s.created).slice(0, 7); if (!a[15] || m < a[15]) a[15] = m; }
           if (hasGain(s)) a[12]++;
           if (!isLossless(s)) a[13]++;
-          if (s.userRating) rated.push(Object.fromEntries(RATED_KEEP.filter((k) => s[k] != null).map((k) => [k, s[k]])));
+          if (s.userRating) rated.push(playsKnown(s));
         }
         total += songs.length;
         offset += songs.length;
@@ -122,7 +128,8 @@ const Catalog = {
     const d = this.load();
     if (!d) return;
     d.rated = d.rated.filter((x) => x.id !== song.id);
-    if (n) d.rated.push({ ...Object.fromEntries(RATED_KEEP.filter((k) => song[k] != null).map((k) => [k, song[k]])), userRating: n });
+    // A song as Navidrome sent it (Subsonic songs carry isDir) tells its plays; one from an older catalog doesn't.
+    if (n) d.rated.push({ ...('isDir' in song ? playsKnown(song) : Object.fromEntries(RATED_KEEP.filter((k) => song[k] != null).map((k) => [k, song[k]]))), userRating: n });
     this.save();
   },
 };
@@ -207,7 +214,7 @@ Object.assign(actions, {
     const best = rated.filter((s) => s.userRating === 5);
     const list = best.length >= 10 ? best : rated.filter((s) => s.userRating >= 4);
     if (!list.length) { toast('Rate some songs with 4 or 5 stars first'); return; }
-    Player.playList(list, 0, { shuffle: true });
+    Player.playList(fromCatalog(list), 0, { shuffle: true });
   },
 });
 
@@ -234,7 +241,7 @@ Object.assign(actions, {
 
 // Keys 1–5 rate the song that's playing; 0 clears.
 document.addEventListener('keydown', (e) => {
-  if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.metaKey || e.ctrlKey || e.altKey) return;
+  if ((/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && e.target.type !== 'range') || e.metaKey || e.ctrlKey || e.altKey) return;
   const s = Player.current();
   if (!s || !/^[0-5]$/.test(e.key)) return;
   run(() => Rating.set('song', s.id, +e.key));
@@ -408,7 +415,7 @@ View.collection = async (main, params, filter) => {
     window.Atlas?.mount($('#coll-atlas'));   // the globe (atlas.js)
     const top = (d.rated || []).filter((s) => s.userRating >= 4).sort((x, y) => y.userRating - x.userRating).slice(0, 20);
     if (top.length) {
-      $('#coll-rated').innerHTML = `<section class="section"><div class="section-head"><h2>Your Top Rated Songs</h2><a href="#" data-act="mix-top">Play your 5-star songs</a></div>${trackRows(register(top), { art: true, numbers: 'index' })}</section>`;
+      $('#coll-rated').innerHTML = `<section class="section"><div class="section-head"><h2>Your Top Rated Songs</h2><a href="#" data-act="mix-top">Play your 5-star songs</a></div>${trackRows(fromCatalog(top), { art: true, numbers: 'index' })}</section>`;
       markPlaying();
     }
   };
