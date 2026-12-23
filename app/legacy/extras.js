@@ -14,10 +14,14 @@ const Sheet = {
       const wrap = document.createElement("div");
       wrap.className = "sheet-wrap";
       wrap.innerHTML = '<form class="sheet" role="dialog" aria-modal="true">\n          <h2>'.concat(esc(title), "</h2>").concat(body, "\n          ").concat(input ? "<label>".concat(esc(input.label), '<input name="v" value="').concat(esc(input.value || ""), '" placeholder="').concat(esc(input.placeholder || ""), '" autocomplete="off"></label>') : "", '\n          <p class="sheet-error" role="alert"></p>\n          <div class="sheet-actions"><button type="button" class="btn btn-ghost" data-close>').concat(esc(cancel), '</button>\n          <button class="btn ').concat(danger ? "btn-danger" : "btn-primary", '" type="submit">').concat(esc(ok), "</button></div></form>");
+      const from = document.activeElement;
       document.body.appendChild(wrap);
+      UI.block();
       const f = $("form", wrap);
       const done = (v) => {
         wrap.remove();
+        UI.block();
+        if (from && from.isConnected) from.focus({ preventScroll: true });
         resolve(v);
       };
       $("[data-close]", wrap).onclick = () => done(null);
@@ -60,6 +64,7 @@ const Sheet = {
         if (document.activeElement !== first) first.focus();
       }, 30);
       wrap._form = f;
+      wrap._done = done;
     });
   }
 };
@@ -183,7 +188,7 @@ const Playlists = {
       var _a, _b;
       const b = e.target.closest("[data-pl], [data-new]");
       if (!b) return;
-      wrap.remove();
+      wrap._done(null);
       try {
         if (b.dataset.new !== void 0) {
           const name = await Sheet.open({
@@ -359,6 +364,25 @@ const Offline = {
   songs() {
     return register(Object.values(this.db().songs));
   },
+  // A song file that came in whole: not an error message (Navidrome answers those with "200 OK" too), not cut short.
+  async sound(s, r, blob, q) {
+    const type = r.headers.get("Content-Type") || "";
+    if (!blob.size || /json|xml|text|html/i.test(type)) return false;
+    if (!q || !Player.transcodesTo(s, q)) return !s.size || blob.size >= s.size * 0.97;
+    return Ahead.whole(s, blob, q);
+  },
+  // A stored song turned out to be missing or unreadable: no longer offered, and its album says "Get the rest".
+  forget(id) {
+    const d = this.db();
+    delete d.songs[id];
+    for (const [key, it] of Object.entries(d.items)) if (it.songIds.includes(id)) {
+      it.partial = true;
+      setTimeout(() => this.paint(key));
+    }
+    this.save(d);
+    caches.open(AUDIO_CACHE).then((c) => c.delete("/offline/song/".concat(id))).catch(() => {
+    });
+  },
   slim(s) {
     const keep = ["id", "title", "artist", "artistId", "album", "albumId", "coverArt", "duration", "track", "discNumber", "year", "genre", "suffix", "bitRate", "bitDepth", "samplingRate", "replayGain", "starred"];
     return Object.fromEntries(keep.filter((k) => s[k] != null).map((k) => [k, s[k]]));
@@ -431,11 +455,16 @@ const Offline = {
     const worker = async () => {
       while (i < songs.length) {
         const s = songs[i++];
-        if (!await audio.match("/offline/song/".concat(s.id))) {
+        if (!this.hasSong(s.id) || !await audio.match("/offline/song/".concat(s.id))) {
           try {
-            const r = await fetch(API.stream(s.id, dq ? { format: dq.format, maxBitRate: dq.kbps } : null));
-            if (!r.ok) throw new Error(r.status);
-            const blob = await r.blob();
+            let r, blob;
+            for (let n = 0; ; n++) {
+              r = await fetch(API.stream(s.id, dq ? { format: dq.format, maxBitRate: dq.kbps } : null));
+              if (!r.ok) throw new Error(r.status);
+              blob = await r.blob();
+              if (await this.sound(s, r, blob, dq)) break;
+              if (n) throw new Error("not the whole song");
+            }
             job.bytes += blob.size;
             await audio.put("/offline/song/".concat(s.id), new Response(blob, { headers: { "Content-Type": r.headers.get("Content-Type") || "audio/mpeg", "Content-Length": blob.size } }));
           } catch {
@@ -461,7 +490,8 @@ const Offline = {
     this.save(d);
     this.jobs.delete(key);
     this.paint(key);
-    toast(failed ? "Downloaded ".concat(name, " (").concat(failed, " song").concat(failed === 1 ? "" : "s", " failed)") : "Downloaded ".concat(name));
+    if (failed) toast("".concat(plural(failed, "song"), " of ").concat(name, " couldn't be downloaded. Press the button again to get the rest."), 6e3);
+    else toast("Downloaded ".concat(name));
     if (UI.route.name === "downloads") UI.render();
   },
   async removeItem(key) {
@@ -485,10 +515,10 @@ const Offline = {
   // Update every download button for this item.
   paint(key) {
     const job = this.jobs.get(key);
-    const has = this.has(key);
+    const has = this.has(key), part = has && !!this.db().items[key].partial;
     $$('[data-dl="'.concat(CSS.escape(key), '"]')).forEach((b) => {
-      b.classList.toggle("on", has && !job);
-      b.innerHTML = job ? job.total ? '<span class="dl-ring" style="--p:'.concat(Math.round(job.done / job.total * 100), '%"></span>').concat(job.done, "/").concat(job.total) : '<span class="dl-ring" style="--p:0%"></span>Starting\u2026' : has ? "".concat(icon("check"), "Downloaded") : "".concat(icon("download"), "Download");
+      b.classList.toggle("on", has && !part && !job);
+      b.innerHTML = job ? job.total ? '<span class="dl-ring" style="--p:'.concat(Math.round(job.done / job.total * 100), '%"></span>').concat(job.done, "/").concat(job.total) : '<span class="dl-ring" style="--p:0%"></span>Starting\u2026' : part ? "".concat(icon("download"), "Get the rest") : has ? "".concat(icon("check"), "Downloaded") : "".concat(icon("download"), "Download");
       b.disabled = !!job;
     });
   },
@@ -498,7 +528,8 @@ const Offline = {
     setTimeout(() => this.paint(key));
     return b;
   },
-  setOffline(v) {
+  // why: 502 to 504 = the way to the server is fine, but Navidrome itself doesn't answer.
+  setOffline(v, why) {
     if (this.offline === v) return;
     this.offline = v;
     document.body.classList.toggle("is-offline", v);
@@ -507,7 +538,7 @@ const Offline = {
       bar = document.createElement("div");
       bar.id = "offline-bar";
       bar.className = "offline-bar";
-      bar.innerHTML = "".concat(icon("cloudOff"), '<span>You\'re offline. Your downloads still play.</span><a href="#/downloads">Downloads</a><button class="ob-close" aria-label="Hide">\xD7</button>');
+      bar.innerHTML = "".concat(icon("cloudOff"), "<span>").concat(why && navigator.onLine !== false ? "Navidrome isn't answering." : "You're offline.", ' Your downloads still play.</span><a href="#/downloads">Downloads</a><button class="ob-close" aria-label="Hide">\xD7</button>');
       $(".ob-close", bar).onclick = () => bar.remove();
       document.body.appendChild(bar);
     }
@@ -551,13 +582,14 @@ function offlineItemView(main, key) {
 }
 (() => {
   const call = API.call.bind(API);
-  API.call = async (...args) => {
+  API.call = async (method, extra, opts = {}) => {
+    if (Offline.offline && method !== "ping" && !opts.timeout) opts = { ...opts, timeout: 8e3 };
     try {
-      const r = await call(...args);
+      const r = await call(method, extra, opts);
       Offline.setOffline(!!(r == null ? void 0 : r.fromMemory) || navigator.onLine === false);
       return r;
     } catch (e) {
-      if (e.code === 0) Offline.setOffline(true);
+      if (e.gone) Offline.setOffline(true, e.code);
       throw e;
     }
   };
@@ -585,13 +617,13 @@ document.addEventListener("visibilitychange", () => {
           return;
         }
       }
-      if (Offline.count()) {
-        location.hash = "#/downloads";
-        return;
-      }
     }
     const wasOffline = Offline.offline;
     await render();
+    if (wasOffline && Offline.offline && this.route.name === r.name && this.route.id === r.id && Offline.count() && ($('#main > .empty [data-act="reload"]') || r.name === "home" && !$("#main img, #main .track"))) {
+      location.hash = "#/downloads";
+      return;
+    }
     if (!wasOffline && Offline.offline && $('#main > .empty [data-act="reload"]')) return UI.render();
     const more = $("#more");
     (_b = UI._io) == null ? void 0 : _b.disconnect();
@@ -867,7 +899,7 @@ Object.assign(actions, {
   },
   "dl-toggle": async (el) => {
     const [kind, id] = el.dataset.dl.split(":");
-    if (Offline.has(el.dataset.dl) && !Offline.jobs.has(el.dataset.dl)) {
+    if (Offline.has(el.dataset.dl) && !Offline.db().items[el.dataset.dl].partial && !Offline.jobs.has(el.dataset.dl)) {
       const ok = await Sheet.open({ title: "Remove download?", body: "<p>It stays in your library; it just won't play offline on this device.</p>", ok: "Remove", danger: true });
       if (ok) Offline.removeItem(el.dataset.dl);
     } else return Offline.download(kind, id);
@@ -1077,7 +1109,8 @@ const Ahead = {
     if (!q || d < 20) return true;
     const len = await this.length(blob);
     if (len != null) return len >= d - 3;
-    return blob.size >= d * q.kbps * 125 * 0.7;
+    const kbps = String(s.suffix || "").toLowerCase() === q.format && s.bitRate ? Math.min(q.kbps, s.bitRate) : q.kbps;
+    return blob.size >= d * kbps * 125 * 0.7;
   },
   bad: {},
   // song id -> copies that came out short (one more try, then that song streams live)

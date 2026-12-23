@@ -21,7 +21,7 @@ set -Eeuo pipefail
 export LANG=C.UTF-8 LC_ALL=C.UTF-8
 unset LANGUAGE
 
-MARE_VERSION="1.10.0"
+MARE_VERSION="1.10.1"
 TAG="mare"
 # Where the app comes from: the repository as a tarball (override for testing).
 # To go back to an earlier release, set MARE_REF to that release's commit (listed with every release):
@@ -566,7 +566,10 @@ apply_local() {
   mv "$www/mare" "$www/mare.old" && mv "$www/mare.new" "$www/mare"
   if ((changed)); then cp -p "$cf" "$cf.old"; mv "$cf.new" "$cf"; systemctl restart caddy || true; else rm -f "$cf.new"; fi
   for _ in $(seq 1 10); do
-    if curl -fsS -m 5 "$url" 2>/dev/null | grep -q "MARE_VERSION = '$new'"; then okh=1; break; fi
+    # Read the whole file first: "curl | grep -q" stops reading at the version line, curl then reports a failed write,
+    # and with a big enough app.js a healthy release was undone (1.10.0 passed 7 times in 10, 1.10.1 never).
+    page=$(curl -fsS -m 5 "$url" 2>/dev/null) || page=
+    if [[ $page == *"MARE_VERSION = '$new'"* ]]; then okh=1; break; fi
     sleep "${MARE_HEALTH_WAIT:-2}"
   done
   if ((!okh)); then   # put everything back
@@ -853,7 +856,7 @@ IP=""
 for _ in $(seq 1 10); do IP=$(ct_ip "$CTID"); [[ -n $IP ]] && break; sleep 2; done
 SERVING=0
 for _ in $(seq 1 10); do
-  if [[ -n $IP ]] && curl -fsS -m 5 "http://$IP/" 2>/dev/null | grep -q '<title>Maré'; then SERVING=1; break; fi
+  if [[ -n $IP ]] && [[ $(curl -fsS -m 5 "http://$IP/" 2>/dev/null || true) == *'<title>Maré'* ]]; then SERVING=1; break; fi
   sleep 2
 done
 if ((SERVING)); then ok "Maré is serving on http://$IP"

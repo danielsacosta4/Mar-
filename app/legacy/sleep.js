@@ -68,6 +68,7 @@ const Sleep = {
       this.forgetResumes();
       P.ownPause = Date.now();
       P.audio.pause();
+      P.audio._go = false;
       P.seek(0);
       P.sync();
       this.done();
@@ -138,6 +139,7 @@ const Sleep = {
     clearTimeout(P.gapTimer);
     P.gapTimer = null;
     P.audio.pause();
+    P.audio._go = false;
     this.done();
   },
   // "End of this song / album": called instead of the automatic move to the next song. The next song is loaded and
@@ -152,6 +154,7 @@ const Sleep = {
     } else {
       P.ownPause = Date.now();
       P.audio.pause();
+      P.audio._go = false;
       P.seek(0);
       P.sync();
     }

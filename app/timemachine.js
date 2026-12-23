@@ -186,12 +186,15 @@ View.year = async (main, params, yArg) => {
 
   const [albumsTop, songsTop] = await Promise.all([
     matchAlbums(topOf(s.albums, 40), 12),
-    Match.many(topOf(s.songs, 40).map(([k]) => { const { artist, name } = splitKey(k); return { artist, title: name }; })).then((l) => l.filter(Boolean)).catch(() => []),
+    Match.many(topOf(s.songs, 40).map(([k]) => { const { artist, name } = splitKey(k); return { artist, title: name }; })).catch(() => []),
   ]);
   if (!live()) return;
   $('#year-progress').remove();
+  // Each song with its plays of that year (two spellings of one song count together).
+  const yearPlays = new Map();
+  topOf(s.songs, 40).forEach(([, n], i) => { const x = songsTop[i]; if (x) yearPlays.set(x.id, (yearPlays.get(x.id) || 0) + n); });
   const seen = new Set();
-  const songs = songsTop.filter((x) => !seen.has(x.id) && seen.add(x.id)).slice(0, 20);
+  const songs = songsTop.filter((x) => x && !seen.has(x.id) && seen.add(x.id)).sort((a, b) => yearPlays.get(b.id) - yearPlays.get(a.id)).slice(0, 20);
   const hero = albumsTop[0];
   const cell = (n, l) => `<div><b>${esc(n)}</b>${esc(l)}</div>`;
   const bars = (vals, labels, hi) => { const max = Math.max(1, ...vals); return `<div class="vbars">${vals.map((v, i) =>
@@ -210,9 +213,9 @@ View.year = async (main, params, yArg) => {
         ${hero ? `<a class="art" href="#/album/${esc(hero.album.id)}">${artImg(hero.album.coverArt, 600, hero.album.name)}</a>` : '<div></div>'}
         <div class="feature-text">
           <span class="label">${hero ? `Your album of ${y}` : 'Your year'}</span>
-          ${hero ? `<h2 class="feature-title cond"><a href="#/album/${esc(hero.album.id)}">${esc(hero.album.name)}</a></h2>
+          ${hero ? `<h2 class="feature-title cond${accented(hero.album.name) ? ' h-acc' : ''}"><a href="#/album/${esc(hero.album.id)}">${esc(hero.album.name)}</a></h2>
           <span class="feature-by">${esc(hero.album.artist || '')}</span>
-          <p class="feature-quote">You played it ${plural(hero.plays, 'time')}${y === now ? ' so far this year' : ` in ${y}`}.</p>
+          <p class="feature-quote">${playedFrom(hero.plays, y === now ? ' so far this year' : ` in ${y}`)}</p>
           <button class="btn btn-primary" data-act="play-album" data-id="${esc(hero.album.id)}">${icon('play')}Play the album</button>` : ''}
         </div>
         <div class="feature-strip">${[
@@ -224,7 +227,7 @@ View.year = async (main, params, yArg) => {
       </div>
       <div class="chart"><span class="label">Your top artists</span>${artistRows.slice(0, 5).join('')}</div>
     </section>
-    ${songs.length ? `<section class="section"><div class="section-head"><h2>Your Top Songs</h2><a href="#" data-act="play-list" data-list="${songsList}">Play your ${y}</a></div>${trackRows(songs.slice(0, 10), { art: true, numbers: 'index' })}</section>` : ''}
+    ${songs.length ? `<section class="section"><div class="section-head"><h2>Your Top Songs</h2><a href="#" data-act="play-list" data-list="${songsList}">Play your ${y}</a></div>${trackRows(songs.slice(0, 10), { art: true, numbers: 'index', plays: yearPlays })}</section>` : ''}
     ${albumsTop.length ? section('Your Top Albums', `<div class="grid">${albumsTop.map((x) => albumCard(x.album).replace('<div class="card-title">', `<div class="card-when">${plural(x.plays, 'play')}</div><div class="card-title">`)).join('')}</div>`) : ''}
     ${artistRows.length > 5 ? section('More Top Artists', `<div class="chart chart-wide">${artistRows.slice(5).join('')}</div>`) : ''}
     ${section('Month by Month', `<p class="section-note">Your busiest month was ${esc(new Date(2000, busiestMonth, 1).toLocaleDateString(undefined, { month: 'long' }))}${s.busiestDay ? `, and your busiest day ${esc(new Date(s.busiestDay[0] + 'T12:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'long' }))} (${plural(s.busiestDay[1], 'play')})` : ''}.</p>${bars(s.months, MONTHS, busiestMonth)}`)}
@@ -232,6 +235,7 @@ View.year = async (main, params, yArg) => {
     ${newArtists.length ? section('New to You', `<p class="section-note">${plural(newArtists.length, 'artist')} you first listened to in ${y}. The ones you played most:</p>
       <div class="chips">${newArtists.slice(0, 24).map(([a, n]) => `<span class="chip">${esc(a)} · ${n}</span>`).join('')}</div>`) : ''}`;
   applyTint($('.feature', main), hero ? API.cover(hero.album.coverArt, 300) : '');
+  fitTitle($('.feature-title', main));
   markPlaying();
 };
 

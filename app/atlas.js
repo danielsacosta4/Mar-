@@ -347,7 +347,7 @@ const Atlas = {
     host.textContent = ''; host.appendChild(svg);
     host.insertAdjacentHTML('beforeend', `<button class="atlas-out" data-act="atlas-out" hidden>${icon('back')}Whole globe</button>`);
     this.svg = svg; this.grat = grat; this.flying = false;
-    if (!this.again) this.zoom = 1;
+    if (!this.again) { this.zoom = 1; this.spun = 0; }
     this.ensurePaths();
     this.draw();
     if (this.zoom > 1.05) this.loadDetail().then(() => { this.ensurePaths(); this.sharpen(); }).catch(() => {});
@@ -421,19 +421,25 @@ const Atlas = {
     clearTimeout(this.still);
     if (this.zoom > 1.05) this.still = setTimeout(() => this.sharpen(), 150);
   },
-  // Turns slowly by itself until it is touched.
+  // Turns slowly by itself until it is touched, and comes to rest after 40 seconds. After each drawing it waits at least
+  // four times as long as that took, so a slow phone spends most of its time doing nothing (drawing every frame used
+  // almost all of its processor).
   turn() {
-    if (this.turning) return;
+    if (this.turning || this.spun >= this.TURNS) return;
     this.turning = true;
     let last = performance.now();
     const step = (t) => {
-      if (!this.spin || !this.svg?.isConnected || !this.inView || document.hidden) { this.turning = false; return; }
-      this.rot = [this.rot[0] + Math.min(100, t - last) * 0.006, this.rot[1]]; this.draw();
-      last = t;
-      requestAnimationFrame(step);
+      if (!this.spin || !this.svg?.isConnected || !this.inView || document.hidden || this.spun >= this.TURNS) { this.turning = false; return; }
+      const dt = Math.max(0, Math.min(250, t - last));
+      this.spun += dt; last = t;
+      const left = Math.min(1, (this.TURNS - this.spun) / 3000);   // the last 3 s: slowing down to a stop
+      this.rot = [this.rot[0] + dt * 0.004 * Math.max(0, left), this.rot[1]];
+      const t0 = performance.now(); this.draw();
+      setTimeout(() => requestAnimationFrame(step), Math.max(24, 4 * (performance.now() - t0)));
     };
     requestAnimationFrame(step);
   },
+  TURNS: 40000, spun: 0,
 
   // A country's main part: the largest of its pieces (France without Guiana, the USA without Alaska and Hawaii).
   main(geo) {

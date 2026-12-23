@@ -24,6 +24,7 @@ release() {   # release VERSION -> $G/src.tgz and the version GitHub shows
   cp -a app mare.sh "$d/"
   sed -i "s/MARE_VERSION = '[^']*'/MARE_VERSION = '$1'/" "$d/app/app.js"
   sed -i "s/const VERSION = '[^']*'/const VERSION = '$1'/" "$d/app/sw.js"
+  { printf '\n/* '; head -c 400000 /dev/zero | tr '\0' x; printf ' */\n'; } >> "$d/app/app.js"   # bigger than today's: the check that it opens must read any size (1.10.1)
   tar czf "$G/src.tgz" -C "$T/rel" Mar--main
   cp "$d/app/sw.js" "$G/raw/app/sw.js"
 }
