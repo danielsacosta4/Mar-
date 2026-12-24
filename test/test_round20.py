@@ -318,7 +318,7 @@ async def whole(pg):
     """Down to the end of a long list; how many cards it began with."""
     k=await pg.evaluate("document.querySelectorAll('#main .card').length")
     for _ in range(60):
-        if not await pg.evaluate("T.shown(document.querySelector('#more'))"): break
+        if not await pg.evaluate("!!document.querySelector('#more')&&T.shown(document.querySelector('#more'))"): break
         await pg.evaluate(DOWN); await pg.wait_for_timeout(60)
     return k
 async def c8(p, br):
@@ -364,7 +364,7 @@ async def c10(p, br):
     await pg.evaluate("(T.btn('6 more')||document.body).click()"); await pg.wait_for_timeout(300); o=await pg.evaluate(LINES); say(len(await pg.evaluate("T.rows()"))==18 and not o['close'], 'they open; lines to tap 40 px apart', o); await pg.evaluate("document.querySelector('.credits').scrollIntoView()"); await shot(pg, f'{SP}/r20-legacy-credits.png')
     wide={}
     for hash,sel,want in (('#/artist/p-vilar',"!!T.sec('Credited On')",5),('#/label/Discos%20do%20Cais','#main .card',6),('#/from/1994','#main .card',2),('#/decade/1980','#main .card',304),('#/genre/Folk','#main .card',3)):
-        ok=await go(pg, hash, sel); r=await pg.evaluate("document.querySelectorAll('#main .card').length"); wide[hash]=await pg.evaluate(SIDE); say(ok and r==want, f'{unquote(hash)}', f'{r} albums'); await shot(pg, f"{SP}/r20-legacy-{re.sub('[^a-z0-9]+','-',hash[2:].lower())}.png")
+        ok=await go(pg, hash, sel); wide[hash]=await pg.evaluate(SIDE); k=await whole(pg); r=await pg.evaluate("document.querySelectorAll('#main .card').length"); ok=ok and k<=180; say(ok and r==want, f'{unquote(hash)}', f'{r} albums'); await shot(pg, f"{SP}/r20-legacy-{re.sub('[^a-z0-9]+','-',hash[2:].lower())}.png")
     say(all(x<=0 for x in wide.values()), 'nothing scrolls sideways', wide); await ctx.close()
 
 async def main():
