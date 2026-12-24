@@ -62,7 +62,7 @@ const Sleep = {
       P.note(`sleep timer: set for the end of this ${what} during the crossfade, stopping now`);
       P.stopFade(); clearTimeout(P.gapTimer); P.gapTimer = null;
       this.forgetResumes();
-      P.ownPause = Date.now(); P.audio.pause(); P.seek(0); P.sync();
+      P.ownPause = Date.now(); P.audio.pause(); P.audio._go = false; P.seek(0); P.sync();
       this.done();
       return;
     }
@@ -128,7 +128,7 @@ const Sleep = {
     P.note('sleep timer: time is up, paused');
     P.ownPause = Date.now();
     P.stopFade(); clearTimeout(P.gapTimer); P.gapTimer = null;
-    P.audio.pause();
+    P.audio.pause(); P.audio._go = false;
     this.done();
   },
 
@@ -139,7 +139,7 @@ const Sleep = {
     P.note(`sleep timer: stopped at the end of the ${this.mode}`);
     this.forgetResumes();
     if (nx) { P.index = nx.i; P.load(false); }
-    else { P.ownPause = Date.now(); P.audio.pause(); P.seek(0); P.sync(); }
+    else { P.ownPause = Date.now(); P.audio.pause(); P.audio._go = false; P.seek(0); P.sync(); }
     P.ownPause = Date.now();
     this.done();
   },

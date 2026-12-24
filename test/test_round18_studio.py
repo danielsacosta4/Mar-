@@ -215,9 +215,11 @@ async def computer(p, br):
     await E("Player.toggle()"); await pg.wait_for_timeout(800)
 
     print('-- downloads and saved-ahead copies through the sound path')
-    await E("Prefs.set('dlQuality','original')")   # the mock's songs are shorter than their tags: a converted copy would be refused as cut
+    await E("fetch('/__real?1')")   # a download shorter than its song counts as half a song (1.10.1)
     await E("Offline.download('album','al2')")
-    await pg.wait_for_function("Offline.has('album:al2')", timeout=20000)
+    await pg.wait_for_function("Offline.has('album:al2') && !Offline.jobs.size", timeout=30000)
+    await E("fetch('/__real?0')")
+    await E("Prefs.set('dlQuality','original')")   # the mock's songs are shorter than their tags: a converted copy would be refused as cut
     await play(['so2_2'])
     st=await E("({src:Player.audio.getAttribute('src'), v:Player.audio.volume})"); m=await E("__meas()")
     check('a downloaded song plays from the device through the sound path', st['src'].startswith('/offline/song/') and m['out']>0.01 and st['v']==1, f'{st} {m}')

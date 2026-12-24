@@ -468,11 +468,24 @@ const Discover = {
     return [...seen.values()].slice(0, 6);
   },
 
+  // Each kind keeps its colour, on its card and on its page.
+  hue(p) {
+    const t = String(p.title || '').toLowerCase();
+    return /daily/.test(t) ? 150 : /jams/.test(t) ? 350 : /explor/.test(t) ? 210 : /discover/.test(t) ? 35 : /miss/.test(t) ? 270 : 190;
+  },
+
+  // The card's hsl(hue 62% 64%) as red, green, blue.
+  colour(p) {
+    const f = (n) => { const k = (n + this.hue(p) / 30) % 12; return Math.round(255 * (0.64 - 0.62 * 0.36 * Math.max(-1, Math.min(k - 3, 9 - k, 1)))); };
+    return [f(0), f(8), f(4)];
+  },
+
   prettyTitle(p) {
     const t = p.title || 'Playlist';
     const short = t.replace(/\s+for\s+\S+(\s*,.*|\s+.*)?$/i, '').trim() || t;
-    const sub = (t.match(/week of ([\d-]+)/i) || t.match(/(\d{4}-\d{2}-\d{2})/) || [])[1];
-    return { short, sub: sub ? `Week of ${new Date(sub).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}` : (p.date ? new Date(p.date).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : '') };
+    const week = (t.match(/week of (\d{4}-\d{2}-\d{2})/i) || [])[1], day = (t.match(/(\d{4}-\d{2}-\d{2})/) || [])[1];
+    const say = (d, o) => new Date(d + 'T12:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...o });
+    return { short, sub: week ? `Week of ${say(week)}` : day ? say(day, { weekday: 'long' }) : (p.date ? new Date(p.date).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : '') };
   },
 
   async home(box) {
@@ -495,9 +508,9 @@ const Discover = {
 
     let html = '';
     if (mfy.length) {
-      html += section('Made for You', `<div class="mfy">${mfy.map((p, i) => {
+      html += section('Made for You', `<div class="mfy">${mfy.map((p) => {
         const { short, sub } = this.prettyTitle(p);
-        return `<a class="mfy-card" href="#/lb/${esc(playlistMbid(p))}" style="--hue:${[350, 210, 150, 35, 270, 190][i % 6]}">
+        return `<a class="mfy-card" href="#/lb/${esc(playlistMbid(p))}" style="--hue:${this.hue(p)}">
           <span class="mfy-kicker">ListenBrainz</span><span class="mfy-title">${esc(short)}</span><span class="mfy-sub">${esc(sub)}</span>
           <button class="mfy-play" data-act="lb-play" data-id="${esc(playlistMbid(p))}" aria-label="Play ${esc(short)}">${icon('play')}</button></a>`;
       }).join('')}</div>`);
@@ -531,8 +544,8 @@ View.lb = async (main, params, mbid) => {
   const pl = r?.playlist || {};
   const tracks = jspfTracks(r);
   const { short, sub } = Discover.prettyTitle(pl);
-  const about = (() => { const d = document.createElement('div'); d.innerHTML = pl.annotation || ''; return d.textContent.trim(); })();
-  main.innerHTML = `<header class="detail lb-detail" style="--tint:${[224, 52, 79].join(',')}">
+  const about = plainText(pl.annotation);
+  main.innerHTML = `<header class="detail lb-detail">
       <div class="art mfy-art">${icon('sparkle')}</div>
       <div>
         <div class="detail-kicker">Made for you by ListenBrainz</div>
@@ -547,6 +560,7 @@ View.lb = async (main, params, mbid) => {
     </header>
     ${about ? `<p class="bio lb-about">${esc(about.slice(0, 400))}</p>` : ''}
     <div id="lb-have"></div><div id="lb-missing"></div>`;
+  setColour($('.lb-detail', main), Discover.colour(pl));
   const matched = await Match.many(tracks, {
     onProgress: (d, t) => { const m = $('#lb-meta'); if (m && UI.route.id === mbid) m.textContent = `${sub ? sub + ' · ' : ''}Matching with your library… ${d}/${t}`; },
   });
@@ -612,9 +626,11 @@ function connectSheet() {
       <p class="sheet-error" role="alert"></p>
       <div class="sheet-actions"><button type="button" class="btn btn-ghost" data-close>Not now</button><button class="btn btn-primary" type="submit">Connect</button></div>
     </form>`;
+  const from = document.activeElement;
   document.body.appendChild(wrap);
+  UI.block();
   const f = $('form', wrap);
-  const close = () => { store.set('lbAsked', true); wrap.remove(); };
+  const close = () => { store.set('lbAsked', true); wrap.remove(); UI.block(); if (from && from.isConnected) from.focus({ preventScroll: true }); };
   $('[data-close]', wrap).onclick = close;
   wrap.addEventListener('click', (e) => { if (e.target === wrap) close(); });
   wrap.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
@@ -656,7 +672,7 @@ Object.assign(actions, {
   },
   'radio-genre': (el) => Radio.start('genre', el.dataset.id),
   'radio-decade': (el) => Radio.start('decade', +el.dataset.id),
-  'ly-seek': (el) => { const t = +el.dataset.t; if (!Number.isNaN(t)) { Player.seek(t); if (Player.audio.paused) Player.audio.play().catch(() => {}); } },
+  'ly-seek': (el) => { const t = +el.dataset.t; if (!Number.isNaN(t)) { Player.seek(t); if (Player.audio.paused) Player.start(); } },
 });
 
 window.Radio = Radio;

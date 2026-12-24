@@ -93,8 +93,10 @@ async def main():
         print('deleted ->', await pg.evaluate('location.hash'), 'cards', await pg.eval_on_selector_all('.grid .card-title','e=>e.map(x=>x.textContent)'))
         # --- downloads + offline
         print('SW controller before:', await pg.evaluate('!!navigator.serviceWorker.controller'))
+        await pg.evaluate("fetch('/__real?1')")   # a download shorter than its song counts as half a song (1.10.1)
         await pg.goto(B+'#/album/al2'); await pg.wait_for_selector('[data-dl]'); await pg.click('[data-dl]')
         await pg.wait_for_selector('[data-dl].on', timeout=20000)
+        await pg.evaluate("fetch('/__real?0')")
         print('downloaded:', await pg.evaluate("Offline.has('album:al2')"), await pg.text_content('[data-dl]'))
         await pg.reload(); await pg.wait_for_timeout(1500)
         print('SW controller after reload:', await pg.evaluate('!!navigator.serviceWorker.controller'))

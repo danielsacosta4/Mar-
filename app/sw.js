@@ -1,5 +1,5 @@
 /* Maré service worker: keeps the app usable offline and plays downloaded songs. */
-const VERSION = '1.10.0';
+const VERSION = '1.10.1';
 const SHELL = 'mare-shell-' + VERSION;
 const AUDIO = 'mare-audio';
 const ART = 'mare-art';
@@ -133,7 +133,8 @@ self.addEventListener('fetch', (e) => {
       if (!seen) return fresh;
       e.waitUntil(fresh.catch(() => {}));
       // Offline fails within moments: then say so (the app shows its offline notice), still with the remembered page.
-      const failed = await Promise.race([fresh.then(() => false, () => true), new Promise((r) => setTimeout(() => r(false), 300))]);
+      // The same when Navidrome is down behind a server that works (502, 503, 504).
+      const failed = await Promise.race([fresh.then((res) => res.status >= 502 && res.status <= 504, () => true), new Promise((r) => setTimeout(() => r(false), 300))]);
       if (!failed) return seen;
       return new Response(seen.body, { headers: { 'Content-Type': 'application/json', 'X-Mare-Offline': '1' } });
     })());

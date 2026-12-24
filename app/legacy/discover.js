@@ -541,11 +541,25 @@ const Discover = {
     for (const p of list) if (!seen.has(kind(p))) seen.set(kind(p), p);
     return [...seen.values()].slice(0, 6);
   },
+  // Each kind keeps its colour, on its card and on its page.
+  hue(p) {
+    const t = String(p.title || "").toLowerCase();
+    return /daily/.test(t) ? 150 : /jams/.test(t) ? 350 : /explor/.test(t) ? 210 : /discover/.test(t) ? 35 : /miss/.test(t) ? 270 : 190;
+  },
+  // The card's hsl(hue 62% 64%) as red, green, blue.
+  colour(p) {
+    const f = (n) => {
+      const k = (n + this.hue(p) / 30) % 12;
+      return Math.round(255 * (0.64 - 0.62 * 0.36 * Math.max(-1, Math.min(k - 3, 9 - k, 1))));
+    };
+    return [f(0), f(8), f(4)];
+  },
   prettyTitle(p) {
     const t = p.title || "Playlist";
     const short = t.replace(/\s+for\s+\S+(\s*,.*|\s+.*)?$/i, "").trim() || t;
-    const sub = (t.match(/week of ([\d-]+)/i) || t.match(/(\d{4}-\d{2}-\d{2})/) || [])[1];
-    return { short, sub: sub ? "Week of ".concat(new Date(sub).toLocaleDateString(void 0, { day: "numeric", month: "short" })) : p.date ? new Date(p.date).toLocaleDateString(void 0, { day: "numeric", month: "short" }) : "" };
+    const week = (t.match(/week of (\d{4}-\d{2}-\d{2})/i) || [])[1], day = (t.match(/(\d{4}-\d{2}-\d{2})/) || [])[1];
+    const say = (d, o) => (/* @__PURE__ */ new Date(d + "T12:00:00")).toLocaleDateString(void 0, { day: "numeric", month: "short", ...o });
+    return { short, sub: week ? "Week of ".concat(say(week)) : day ? say(day, { weekday: "long" }) : p.date ? new Date(p.date).toLocaleDateString(void 0, { day: "numeric", month: "short" }) : "" };
   },
   async home(box) {
     if (!box) return;
@@ -563,9 +577,9 @@ const Discover = {
     if (!live()) return;
     let html = "";
     if (mfy.length) {
-      html += section("Made for You", '<div class="mfy">'.concat(mfy.map((p, i) => {
+      html += section("Made for You", '<div class="mfy">'.concat(mfy.map((p) => {
         const { short, sub } = this.prettyTitle(p);
-        return '<a class="mfy-card" href="#/lb/'.concat(esc(playlistMbid(p)), '" style="--hue:').concat([350, 210, 150, 35, 270, 190][i % 6], '">\n          <span class="mfy-kicker">ListenBrainz</span><span class="mfy-title">').concat(esc(short), '</span><span class="mfy-sub">').concat(esc(sub), '</span>\n          <button class="mfy-play" data-act="lb-play" data-id="').concat(esc(playlistMbid(p)), '" aria-label="Play ').concat(esc(short), '">').concat(icon("play"), "</button></a>");
+        return '<a class="mfy-card" href="#/lb/'.concat(esc(playlistMbid(p)), '" style="--hue:').concat(this.hue(p), '">\n          <span class="mfy-kicker">ListenBrainz</span><span class="mfy-title">').concat(esc(short), '</span><span class="mfy-sub">').concat(esc(sub), '</span>\n          <button class="mfy-play" data-act="lb-play" data-id="').concat(esc(playlistMbid(p)), '" aria-label="Play ').concat(esc(short), '">').concat(icon("play"), "</button></a>");
       }).join(""), "</div>"));
     }
     const stations = [
@@ -593,12 +607,9 @@ View.lb = async (main, params, mbid) => {
   const pl = (r == null ? void 0 : r.playlist) || {};
   const tracks = jspfTracks(r);
   const { short, sub } = Discover.prettyTitle(pl);
-  const about = (() => {
-    const d = document.createElement("div");
-    d.innerHTML = pl.annotation || "";
-    return d.textContent.trim();
-  })();
-  main.innerHTML = '<header class="detail lb-detail" style="--tint:'.concat([224, 52, 79].join(","), '">\n      <div class="art mfy-art">').concat(icon("sparkle"), '</div>\n      <div>\n        <div class="detail-kicker">Made for you by ListenBrainz</div>\n        <h1>').concat(esc(short), '</h1>\n        <div class="detail-meta" id="lb-meta">').concat(esc(sub), " \xB7 Matching ").concat(tracks.length, ' songs with your library\u2026</div>\n        <div class="detail-actions">\n          <button class="btn btn-primary" data-act="lb-play" data-id="').concat(esc(mbid), '" disabled>').concat(icon("play"), 'Play</button>\n          <button class="btn" data-act="lb-shuffle" data-id="').concat(esc(mbid), '" disabled>').concat(icon("shuffle"), 'Shuffle</button>\n          <a class="btn btn-link" href="https://listenbrainz.org/playlist/').concat(esc(mbid), '/" target="_blank" rel="noopener">Open in ListenBrainz</a>\n        </div>\n      </div>\n    </header>\n    ').concat(about ? '<p class="bio lb-about">'.concat(esc(about.slice(0, 400)), "</p>") : "", '\n    <div id="lb-have"></div><div id="lb-missing"></div>');
+  const about = plainText(pl.annotation);
+  main.innerHTML = '<header class="detail lb-detail">\n      <div class="art mfy-art">'.concat(icon("sparkle"), '</div>\n      <div>\n        <div class="detail-kicker">Made for you by ListenBrainz</div>\n        <h1>').concat(esc(short), '</h1>\n        <div class="detail-meta" id="lb-meta">').concat(esc(sub), " \xB7 Matching ").concat(tracks.length, ' songs with your library\u2026</div>\n        <div class="detail-actions">\n          <button class="btn btn-primary" data-act="lb-play" data-id="').concat(esc(mbid), '" disabled>').concat(icon("play"), 'Play</button>\n          <button class="btn" data-act="lb-shuffle" data-id="').concat(esc(mbid), '" disabled>').concat(icon("shuffle"), 'Shuffle</button>\n          <a class="btn btn-link" href="https://listenbrainz.org/playlist/').concat(esc(mbid), '/" target="_blank" rel="noopener">Open in ListenBrainz</a>\n        </div>\n      </div>\n    </header>\n    ').concat(about ? '<p class="bio lb-about">'.concat(esc(about.slice(0, 400)), "</p>") : "", '\n    <div id="lb-have"></div><div id="lb-missing"></div>');
+  setColour($(".lb-detail", main), Discover.colour(pl));
   const matched = await Match.many(tracks, {
     onProgress: (d, t) => {
       const m = $("#lb-meta");
@@ -651,11 +662,15 @@ function connectSheet() {
   const wrap = document.createElement("div");
   wrap.className = "sheet-wrap";
   wrap.innerHTML = '<form class="sheet" role="dialog" aria-modal="true" aria-labelledby="lb-h">\n      <h2 id="lb-h">Connect ListenBrainz</h2>\n      <p>Mar\xE9 uses your ListenBrainz history for your weekly playlists, top songs and Recommended Radio. Songs still play from your own library.</p>\n      <label>User token<input name="token" autocomplete="off" spellcheck="false" placeholder="Paste your token" value="'.concat(esc(c.token || ""), '"></label>\n      <p class="sheet-hint">Find it on <a href="https://listenbrainz.org/settings/" target="_blank" rel="noopener">listenbrainz.org \u2192 Settings</a> under \u201CUser token\u201D. It\'s stored only in this browser.</p>\n      <p class="sheet-error" role="alert"></p>\n      <div class="sheet-actions"><button type="button" class="btn btn-ghost" data-close>Not now</button><button class="btn btn-primary" type="submit">Connect</button></div>\n    </form>');
+  const from = document.activeElement;
   document.body.appendChild(wrap);
+  UI.block();
   const f = $("form", wrap);
   const close = () => {
     store.set("lbAsked", true);
     wrap.remove();
+    UI.block();
+    if (from && from.isConnected) from.focus({ preventScroll: true });
   };
   $("[data-close]", wrap).onclick = close;
   wrap.addEventListener("click", (e) => {
@@ -724,8 +739,7 @@ Object.assign(actions, {
     const t = +el.dataset.t;
     if (!Number.isNaN(t)) {
       Player.seek(t);
-      if (Player.audio.paused) Player.audio.play().catch(() => {
-      });
+      if (Player.audio.paused) Player.start();
     }
   }
 });

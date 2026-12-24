@@ -291,6 +291,10 @@ function menuAt(x, y) {
   m.style.top = Math.max(8, Math.min(y, innerHeight - h - 8)) + "px";
 }
 const starsRow = (kind, id, n) => '<div class="menu-stars">'.concat(Rating.stars(n, 'data-kind="'.concat(kind, '" data-id="').concat(esc(id), '"')), "</div><hr>");
+const dlChoice = (kind, id) => {
+  const it = Offline.db().items[kind + ":" + id], whole = it && !it.partial;
+  return { label: whole ? "Downloaded" : it ? "Get the rest" : "Download", icon: "download", run: () => whole ? toast("Already downloaded") : Offline.download(kind, id) };
+};
 const CardMenus = {
   async album(el, id) {
     const songs = () => albumSongs(id).then((x) => x.songs);
@@ -309,7 +313,7 @@ const CardMenus = {
       { key: "radio", label: "Start Radio", icon: "radio", run: async () => window.Radio.start("album", (await albumSongs(id)).album) },
       { key: "addpl", label: "Add to Playlist\u2026", icon: "playlist", run: async () => Playlists.addTo(await songs()) },
       "-",
-      { key: "dl", label: Offline.has("album:" + id) ? "Downloaded" : "Download", icon: "download", run: () => Offline.has("album:" + id) ? toast("Already downloaded") : Offline.download("album", id) },
+      { key: "dl", ...dlChoice("album", id) },
       { key: "open", label: "Go to Album", icon: "album", run: () => {
         location.hash = "#/album/" + id;
       } }
@@ -336,7 +340,7 @@ const CardMenus = {
         Player.addToQueue(await playlistSongs(id));
         toast("Playlist added to queue");
       } },
-      { key: "dl", label: Offline.has("playlist:" + id) ? "Downloaded" : "Download", icon: "download", run: () => Offline.has("playlist:" + id) ? toast("Already downloaded") : Offline.download("playlist", id) },
+      { key: "dl", ...dlChoice("playlist", id) },
       { key: "open", label: "Open Playlist", icon: "playlist", run: () => {
         location.hash = "#/playlist/" + id;
       } }

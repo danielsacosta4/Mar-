@@ -464,7 +464,7 @@ def r14_stream(s,q):
     rate=int(STATE['trickle']) if str(STATE.get('trickle')).isdigit() else 20000; step=2000; i=0
     try:
         while i<len(body):
-            if STATE.get('down') or STATE.get('livefail'):
+            if STATE.get('down') or STATE.get('livefail') or STATE.get('gate'):
                 log.append(f"trickle {q['id']} cut at {a+i}"); s.close_connection=True; s.connection.shutdown(2); return
             s.wfile.write(body[i:i+step]); s.wfile.flush(); i+=step; time.sleep(step/rate)
     except Exception: pass
@@ -505,4 +505,24 @@ def do_GET4(s):
         s.send_response(200); s.send_header('Content-Type',ct); s.send_header('Cache-Control','no-cache'); s.send_header('Content-Length',str(len(b))); s.end_headers(); return s.wfile.write(b)
     return _get4(s)
 H.do_GET=do_GET4
+# 1.10.1 (test_round19): /__gate?502 = the web server works but Navidrome behind it doesn't: every /rest call answers 502 and
+# trickling streams are cut (/__gate? = back). /__lock?1 = Navidrome turns every sign-in away (code 40, streams too).
+# /__badfile?<id>,… = the stream of these songs is an error message sent with 200 OK. /__halffile?<id>,… = half the file.
+_get5=H.do_GET
+def do_GET5(s):
+    u=urlparse(s.path); q={k:v[0] for k,v in parse_qs(u.query).items()}
+    if u.path=='/__gate': STATE['gate']=int(u.query or 0); return s.send_json({'gate':STATE['gate']})
+    if u.path=='/__lock': STATE['lock']=u.query=='1'; return s.send_json({'lock':STATE['lock']})
+    if u.path in ('/__badfile','/__halffile'): STATE[u.path[3:]]=[x for x in u.query.split(',') if x]; return s.send_json({'ids':u.query})
+    if u.path.startswith('/rest/'):
+        if STATE.get('gate'):
+            log.append('gate '+u.path[6:]); s.send_response(STATE['gate']); s.send_header('Content-Length','0'); s.end_headers(); return
+        if STATE.get('lock'):
+            log.append('lock '+u.path[6:]); return s.send_json({"subsonic-response":{"status":"failed","version":"1.16.1","error":{"code":40,"message":"Wrong username or password"}}})
+        if u.path.startswith('/rest/stream') and q.get('id') in (STATE.get('badfile') or []):
+            return s.send_json({"subsonic-response":{"status":"failed","version":"1.16.1","error":{"code":70,"message":"data not found"}}})
+        if u.path.startswith('/rest/stream') and q.get('id') in (STATE.get('halffile') or []):
+            data=r14_wav(q,0.5); s.send_response(200); s.send_header('Content-Type','audio/wav'); s.send_header('Content-Length',str(len(data))); s.end_headers(); return s.wfile.write(data)
+    return _get5(s)
+H.do_GET=do_GET5
 ThreadingHTTPServer(('127.0.0.1',int(os.environ.get('MARE_MOCK_PORT','8765'))),H).serve_forever()

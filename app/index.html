@@ -16,7 +16,7 @@
   <script>
     // Old iPhones (iOS 12, e.g. iPhone 6) can't read the app's newer code: they get the older-style copy in legacy/,
     // which build/build.sh writes. Written in old-style JavaScript on purpose. ?v= keeps proxies from serving old files.
-    var MARE_V = '1.10.0', MARE_DIR = '';
+    var MARE_V = '1.10.1', MARE_DIR = '';
     try { if (localStorage.getItem('mare.forceLegacy')) throw 0; new Function('var a; return a?.b ?? (a ||= 1)'); } catch (e) { MARE_DIR = 'legacy/'; }
     document.write('<link rel="stylesheet" href="' + MARE_DIR + 'app.css?v=' + MARE_V + '">');
   </script>
@@ -48,7 +48,7 @@
       <nav class="side-nav" aria-label="Main">
         <a href="#/home" data-nav="home"><span class="ico" data-icon="home"></span>Home</a>
         <a href="#/search" data-nav="search" class="only-mobile"><span class="ico" data-icon="search"></span>Search</a>
-        <p class="side-label">Library</p>
+        <a class="side-label" href="#/library" data-nav="library">Library</a>
         <a href="#/albums" data-nav="albums"><span class="ico" data-icon="album"></span>Albums</a>
         <a href="#/artists" data-nav="artists"><span class="ico" data-icon="artist"></span>Artists</a>
         <a href="#/songs" data-nav="songs"><span class="ico" data-icon="song"></span>Songs</a>
@@ -101,7 +101,7 @@
     </nav>
   </div>
 
-  <section id="np" class="np" hidden aria-label="Now Playing">
+  <section id="np" class="np" hidden tabindex="-1" aria-label="Now Playing">
     <div class="np-bg"><img alt=""></div>
     <div class="np-inner">
       <header class="np-top">

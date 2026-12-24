@@ -119,7 +119,11 @@ test/
   test_round15.py "after a call" with audioSession as Safari really ships it (type only, no state/statechange), cases a–h + 0.
                   a and d (music back by itself while still LOCKED) and f (never hidden) stay PROBLEM by design: see 1.9.1.
                   The mock listens on MARE_MOCK_PORT (default 8765), so several suites can run at once.
-  run.sh          Starts the mock and runs all suites
+  test_round19.py 1.10.1: the audit's repairs, 11 cases (CASES=1,6 …): Navidrome gone / back, refused sign-in, full storage,
+                  downloads, kept plays, song ends, outside text, wording, keyboard, phone screens. Fails on 1.10.0.
+  run.sh          Runs all suites, JOBS (4) at a time, each with its own mock and port (~10 min); SUITES="test_core …" for
+                  some. Reads the logs too: fails on any PROBLEM / FAIL line except test_round15's a, d, f; prints SKIPPED for
+                  test_navidrome when the real server isn't running (test/real_navidrome.sh start first).
   fakepve/        Fake pct/pveam/pvesh/pvesm/systemctl to exercise mare.sh without Proxmox
 mare.sh         The built installer (~13 KB); this is what the owner's curl command downloads. Commit it with every release.
 ```
@@ -633,6 +637,35 @@ uses `LANG=C.UTF-8` to avoid locale noise.
   studio.py turns its index.html into app/studio-display.js/.css (this release: the design's v23; its later v24 phone
   change made striping worse and was not used). Calls on the iPhone left as in 1.9.1 (the owner: "leave calls as they
   are"; the music comes back when Maré is opened again after a call).
+
+- **1.10.1** "repairs" (from the audit the owner asked for after 1.10.0: six reviewers, report at
+  claude.ai/artifact/KXaSUpnP1P8p7dG5e72h1j; scores playback 7, look 7.5, everyday use 6.5, depth 6, security/code/access 6.5).
+  **Navidrome away behind a working Caddy (502–504):** `gone()` marks those answers and network failures `.gone`; the
+  `API.call` wrapper goes offline ("Navidrome isn't answering."), the error handler waits (`waitNet` / `netBack`), the next
+  song is asked for at most every 5 s (`preBad`), and `el._want` (place still to be reached) keeps the position over
+  reopening while it is away; `el._go` = the listener wants it to play, so nothing starts by itself. sw.js answers library
+  reads from memory on 502–504. **Refused sign-in (40/41; Navidrome locks a user name ~20 s after 5 wrong passwords from
+  anywhere):** `SignIn` waits 25 s, retries twice, then asks for the password; the queue is never deleted (only when another
+  user or server signs in). **Storage:** `store.set` returns false and sweeps old remembered answers (`store.sweep`, also 3 s
+  after start) before saying "storage is full"; the queue is saved slim (`slimSong`, `orderIds`: 2,000 songs 1.84 M → 0.41 M
+  characters). **Downloads:** `Offline.sound()` checks each file; missing ones make the item `partial` ("Get the rest"); an
+  unreadable copy is forgotten and streamed; offline, remembered pages open before falling back to Downloads. **Plays** kept
+  from an outage are sent at start. **Converted songs** end at their true end (`Player.end()`: Navidrome's duration is whole
+  seconds rounded down). **Outside text** goes through `plainText()` (DOMParser). **Seen:** Library link in the sidebar;
+  "played songs from it N times" (`playedFrom`; LB counts songs, not album plays); Your Year's own play counts
+  (`trackRows` `plays`); Daily Jams' date; Rediscover fixed per day (`dayOrder`); Made for You cards and page on phones;
+  `.h-acc` line height for titles with accents; `fitTitle()` (no word cut in two); lyrics contrast; every `:hover` fill only
+  inside `@media (hover: hover)` (write new ones that way); the globe waits 4× its drawing time and rests after 40 s.
+  **Keyboard:** Play first in the "…" menu, arrows in menus, `UI.block()` makes what lies under Now Playing or a sheet
+  `inert`: ALWAYS close a sheet with its `done` / `wrap._done`, never `wrap.remove()`, or the page stays locked. Space
+  presses a button reached with Tab (`UI.byKey`), otherwise plays / pauses. **Installer (a trap found by the self-update
+  test):** the health check was `curl | grep -q` under pipefail; grep stops at the version line, curl then fails, and with
+  app.js now 135 KB a healthy release was always undone (0 of 200 through a real Caddy; 1.10.0 passed 141 of 200). It reads
+  the whole file first now, and test_selfupdate pads app.js by 400 KB. The upgrade 1.10.0 → 1.10.1 was rehearsed with the old
+  updater and a real Caddy. Left out on purpose: true gapless, faster 2,000-song playlist pages, tightening the Caddy routes
+  (no CSP yet: index.html's syntax test needs unsafe-eval). Checked with a real Navidrome stopped and restarted behind a real
+  Caddy (Firefox, Chromium, WebKit with iPhone rules). Next, each with its own plan: "Albums with a memory" (your story with
+  each album / artist; credits, labels, years, genres as links), then "Fewer, clearer places".
 
 ## Roadmap (agreed with the owner; each needs a plan + go-ahead first)
 
