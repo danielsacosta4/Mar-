@@ -42,7 +42,7 @@ const Moments = {
         }
       });
       const top = (o, n) => Object.fromEntries(topOf(o, n));
-      for (const s of Object.values(slots)) { s.artists = top(s.artists, 12); s.albums = top(s.albums, 30); s.songs = top(s.songs, 60); }
+      for (const s of Object.values(slots)) { s.artists = top(s.artists, 12); s.albums = topAlbums(s.albums, 30); s.songs = top(s.songs, 60); }
       const out = { v: 1, t: Date.now(), slots };
       store.set(this.KEY, out);
       return out;
@@ -76,7 +76,7 @@ const Moments = {
     const now = Moments.now(), k = Moments.slotFor(now);
     if (!Moments.ready(m, k)) return;
     const s = m.slots[k];
-    const albums = await matchAlbums(topOf(s.albums, 30), 8);
+    const albums = await matchAlbums(topOf(s.albums, 1e9), 8);
     if (albums.length < 3 || UI.route !== route || !box.isConnected || $('.moments-now', box)) return;
     box.insertAdjacentHTML('afterbegin', `<section class="section moments-now"><div class="section-head"><h2>Right Now</h2>
         <span class="head-links"><a href="#" data-act="play-moment" data-slot="${k}">Play this moment</a><a href="#/moments">All moments</a></span></div>
@@ -113,7 +113,7 @@ View.moments = async (main) => {
       <p class="section-note">${plural(s.plays, 'play')}. Mostly ${esc(Moments.names(s))}.</p><div class="mo-shelf"></div></section>`;
   }).join('') + (thin.length ? `<p class="section-note mo-thin">Not enough plays yet for: ${esc(thin.map((k) => Moments.label(k).toLowerCase()).join(', '))}.</p>` : '');
   for (const k of ready) {
-    const albums = await matchAlbums(topOf(m.slots[k].albums, 30), 8);
+    const albums = await matchAlbums(topOf(m.slots[k].albums, 1e9), 8);
     if (UI.route.name !== 'moments') return;
     const box = $(`.moment[data-slot="${k}"] .mo-shelf`, main);
     if (box) box.innerHTML = albums.length ? shelf(albums.map((x) => x.album)) : '<p class="section-note">None of these albums are in your library.</p>';

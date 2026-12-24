@@ -365,7 +365,10 @@ const API = {
     }
     if (SignIn.at && !res.headers.get("X-Mare-Offline") && method === "ping") SignIn.accepted();
     if (res.headers.get("X-Mare-Offline")) Object.defineProperty(body, "fromMemory", { value: true });
-    else if (cache) this.cache.set(key, { t: Date.now(), v: body });
+    else if (cache) {
+      for (const [k, x] of this.cache) if (Date.now() - x.t > 30 * MIN) this.cache.delete(k);
+      this.cache.set(key, { t: Date.now(), v: body });
+    }
     return body;
   },
   bust() {
@@ -622,6 +625,14 @@ function section(title, body, link) {
 }
 const shelf = (items, card = albumCard) => items.length ? '<div class="shelf">'.concat(items.map(card).join(""), "</div>") : "";
 const grid = (items, card = albumCard) => '<div class="grid">'.concat(items.map(card).join(""), "</div>");
+function longGrid(el, items, card = albumCard) {
+  let n = 60;
+  el.outerHTML = '<div id="album-grid" class="grid">'.concat(items.slice(0, n).map((x) => card(x)).join(""), '</div>\n    <div class="load-more"><button class="btn" id="more"').concat(items.length > n ? "" : " hidden", ">Load more</button></div>");
+  $("#more").onclick = () => {
+    $("#album-grid").insertAdjacentHTML("beforeend", items.slice(n, n += 60).map((x) => card(x)).join(""));
+    $("#more").hidden = n >= items.length;
+  };
+}
 function trackRows(songs, { art = false, album = true, numbers = "track", discs = false, sides = false, into = null, plays = null } = {}) {
   const grow = !!into && Lists.has(into);
   const listId = grow ? into : newList(songs);
@@ -660,10 +671,10 @@ function fitTitle(el) {
   const fit = () => {
     el.style.fontSize = "";
     const size = parseFloat(getComputedStyle(el).fontSize), room = el.clientWidth;
-    el.style.overflowWrap = "normal";
-    el.style.width = "min-content";
+    const free = { overflowWrap: "normal", hyphens: "manual", width: "min-content", maxWidth: "none", flex: "none" };
+    Object.assign(el.style, free);
     const word = el.getBoundingClientRect().width;
-    el.style.overflowWrap = el.style.width = "";
+    for (const k in free) el.style[k] = "";
     if (word > room) el.style.fontSize = Math.max(34, Math.floor(size * room / word) - 1) + "px";
   };
   fit();
@@ -2032,6 +2043,7 @@ View.album = async (main, params, id) => {
   main.innerHTML = '<article class="sleeve">\n      <header class="sleeve-front">\n        <div class="art">'.concat(artImg(a.coverArt, 600, a.name), '</div>\n        <div>\n          <div class="detail-kicker">').concat(a.isCompilation ? "Compilation" : "Album", "</div>\n          <h1").concat(titleSize(a.name), ">").concat(esc(a.name), "</h1>\n          ").concat(a.artistId ? '<a class="detail-artist" href="#/artist/'.concat(esc(a.artistId), '">').concat(esc(a.artist), "</a>") : '<div class="detail-artist">'.concat(esc(a.artist || ""), "</div>"), '\n          <div class="detail-meta">').concat(albumMeta(a, songs), "</div>\n          ").concat(typeof Rating !== "undefined" ? '<div class="album-rate"><span class="label">Your rating</span>'.concat(Rating.stars(a.userRating || 0, 'data-kind="album" data-id="'.concat(esc(a.id), '"')), "</div>") : "", '\n        </div>\n      </header>\n      <div class="sleeve-back">\n        <div class="detail-actions">\n          <button class="btn btn-primary" data-act="play-album" data-id="').concat(esc(a.id), '">').concat(icon("play"), 'Play</button>\n          <button class="btn" data-act="shuffle-album" data-id="').concat(esc(a.id), '">').concat(icon("shuffle"), 'Shuffle</button>\n          <button class="btn btn-fav').concat(starred ? " on" : "", '" data-act="star-album" data-id="').concat(esc(a.id), '">').concat(heartIcon(starred)).concat(starred ? "Favorited" : "Favorite", '</button>\n          <button class="btn btn-more" data-act="menu-album" data-id="').concat(esc(a.id), '" aria-label="More">').concat(icon("more"), "</button>\n        </div>\n        ").concat(trackRows(songs, { sides: true }), '\n        <p class="album-foot">').concat(plural(songs.length, "song"), ", ").concat(fmtLong(total)).concat(a.played ? " \xB7 last played ".concat(esc(new Date(a.played).toLocaleDateString(void 0, { day: "numeric", month: "long", year: "numeric" }))) : "", '</p>\n        <div class="liner" id="liner">').concat(creditsHtml(a, songs)).concat(typeof specSheet === "function" ? specSheet(songs) : "", '</div>\n      </div>\n    </article>\n    <div id="album-more"></div>');
   if (UI.vt) $(".sleeve-front .art", main).style.viewTransitionName = "cover";
   applyTint($(".sleeve-front", main), API.cover(a.coverArt, 300));
+  fitTitle($(".sleeve-front h1", main));
   markPlaying();
   API.call("getAlbumInfo2", { id }, { cache: 30 * MIN }).then((r) => {
     var _a2;
@@ -2161,17 +2173,29 @@ View.favorites = async (main) => {
 };
 View.genre = async (main, params, name) => {
   name = decodeURIComponent(name);
-  main.innerHTML = '<div class="page-head"><h1 class="page-title">'.concat(esc(name), '</h1>\n    <div class="detail-actions"><button class="btn btn-primary" data-act="radio-genre" data-id="').concat(esc(name), '">').concat(icon("radio")).concat(esc(name), ' Radio</button></div></div><div id="g"></div>');
-  const list = await albums("byGenre", 120, 0, { genre: name });
-  if (UI.route.id !== encodeURIComponent(name) && UI.route.id !== name) return;
-  $("#g").outerHTML = list.length ? grid(list) : '<div class="empty"><h3>No albums in this genre</h3></div>';
+  const route = UI.route;
+  main.innerHTML = '<div class="page-head"><h1 class="page-title anyname '.concat(titleSize(name).replace(/^ class="|"$/g, ""), '">').concat(esc(name), '</h1>\n    <div class="detail-actions"><button class="btn btn-primary" data-act="radio-genre" data-id="').concat(esc(name), '">').concat(icon("radio")).concat(esc(name), ' Radio</button></div></div>\n    <div id="album-grid" class="grid"></div><div class="load-more"><button class="btn" id="more" hidden>Load more</button></div>');
+  fitTitle($(".page-title", main));
+  let offset = 0;
+  const size = 60;
+  const more = async () => {
+    const list = await albums("byGenre", size, offset, { genre: name });
+    if (UI.route !== route) return;
+    $("#album-grid").insertAdjacentHTML("beforeend", list.map((a) => albumCard(a)).join(""));
+    offset += list.length;
+    $("#more").hidden = list.length < size;
+    if (!offset) $("#album-grid").outerHTML = '<div class="empty"><h3>No albums in this genre</h3></div>';
+  };
+  $("#more").onclick = () => run(more);
+  await more();
 };
 View.decade = async (main, params, start2) => {
-  const from = parseInt(start2, 10) || 2e3, to = from + 9;
+  const from = parseInt(start2, 10) || 2e3, to = from + 9, route = UI.route;
   main.innerHTML = '<div class="page-head"><h1 class="page-title">The '.concat(from, 's</h1>\n    <div class="detail-actions"><button class="btn btn-primary" data-act="radio-decade" data-id="').concat(from, '">').concat(icon("radio")).concat(from, 's Radio</button></div></div><div id="d"></div>');
-  const list = await albums("byYear", 200, 0, { fromYear: from, toYear: to });
-  if (UI.route.id !== start2) return;
-  $("#d").outerHTML = list.length ? grid(shuffleArr(list).slice(0, 120)) : '<div class="empty"><h3>Nothing from this decade yet</h3></div>';
+  const list = Catalog.named() ? Catalog.byYear(from, to) : shuffleArr(await albums("byYear", 200, 0, { fromYear: from, toYear: to })).slice(0, 120);
+  if (UI.route !== route) return;
+  if (list.length) longGrid($("#d"), list, Names.yearCard);
+  else $("#d").outerHTML = '<div class="empty"><h3>Nothing from this decade yet</h3></div>';
 };
 View.library = async (main) => {
   main.innerHTML = '<h1 class="page-title">Library</h1>\n    <nav class="lib-links">\n      <a href="#/playlists"><span class="ico">'.concat(icon("playlist"), '</span>Playlists</a>\n      <a href="#/artists"><span class="ico">').concat(icon("artist"), '</span>Artists</a>\n      <a href="#/albums"><span class="ico">').concat(icon("album"), '</span>Albums</a>\n      <a href="#/songs"><span class="ico">').concat(icon("song"), '</span>Songs</a>\n      <a href="#/favorites"><span class="ico">').concat(icon("heart"), '</span>Favorites</a>\n      <a href="#/settings"><span class="ico">').concat(icon("settings"), '</span>Settings</a>\n    </nav>\n    <div id="lib-recent">').concat(section("Recently Added", skeletonShelf()), "</div>");
@@ -2268,7 +2292,7 @@ const UI = {
     this.coverFrom = null;
     let p;
     const start2 = () => {
-      p = view(main, r.params, r.id);
+      p = this.route === r ? view(main, r.params, r.id) : Promise.resolve();
       return p;
     };
     if (img && img.isConnected && r.name === "album" && document.startViewTransition && !Player.volLocked && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
@@ -2299,9 +2323,11 @@ const UI = {
     }
     try {
       await p;
+      if (this.route !== r) return;
       this.backButton(r, main, true);
       this.restoreScroll();
     } catch (e) {
+      if (this.route !== r) return;
       main.innerHTML = '<div class="empty"><h3>Couldn\'t load this page</h3><p>'.concat(esc(e.message), '</p><button class="btn" data-act="reload">Try again</button></div>');
     }
   },
@@ -2309,23 +2335,46 @@ const UI = {
   // top edge (album, artist, playlist) carry it on that header; the others make room for it above their title.
   trail: [location.hash],
   scrolls: {},
-  backTo: 0,
+  backTo: null,
+  pressed: null,
+  // Where the page on screen is scrolled to, and the link that was pressed on it (or the one in the middle of the screen)
+  // with its height: rows that haven't been seen yet only have a guessed height, so the number alone lands beside it.
+  place(next) {
+    const m = $("#main"), box = m.getBoundingClientRect(), links = 'a[href^="#/"]';
+    let a = this.pressed;
+    this.pressed = null;
+    if (!a || !m.contains(a) || a.getAttribute("href") !== next) {
+      const mid = m.scrollTop && document.elementFromPoint(box.left + box.width * 0.3, box.top + box.height / 2);
+      const el = mid && m.contains(mid) && mid.closest("".concat(links, ", .card, .track"));
+      a = el ? el.matches(links) ? el : $(links, el) : null;
+    }
+    const href = a && a.getAttribute("href");
+    return { top: m.scrollTop, href, nth: a ? this.links(href).indexOf(a) : 0, y: a ? a.getBoundingClientRect().top : 0 };
+  },
+  links: (href) => $$("#main a[href]").filter((x) => x.getAttribute("href") === href),
   // Going back: scroll to where the page was. Long lists draw (and load more) in steps, so keep trying for a moment.
   restoreScroll() {
-    const y = this.backTo, m = $("#main"), t0 = Date.now(), h = location.hash;
-    this.backTo = 0;
-    if (!y) return;
-    let own = false;
+    const to = this.backTo, m = $("#main"), t0 = Date.now(), h = location.hash;
+    this.backTo = null;
+    if (!to || !to.top) return;
+    let calm = 0, own = false;
     const mine = () => {
       own = true;
     };
     for (const ev of ["touchstart", "wheel", "pointerdown", "keydown"]) m.addEventListener(ev, mine, { once: true, passive: true });
     const step = () => {
       if (own || location.hash !== h) return;
-      m.style.scrollBehavior = "auto";
-      m.scrollTop = y;
-      m.style.scrollBehavior = "";
-      if (Math.abs(m.scrollTop - y) > 4 && Date.now() - t0 < 3e3) setTimeout(step, 100);
+      const link = to.href ? this.links(to.href)[to.nth] : null;
+      let y = link ? m.scrollTop + link.getBoundingClientRect().top - to.y : to.top;
+      if (Math.abs(y - to.top) > Math.max(m.clientHeight, to.top * 0.15)) y = to.top;
+      const off = y - m.scrollTop;
+      if (Math.abs(off) > 1) {
+        m.style.scrollBehavior = "auto";
+        m.scrollTop = y;
+        m.style.scrollBehavior = "";
+      }
+      calm = Math.abs(off) > 1 ? 0 : calm + 1;
+      if (calm < 8 && Date.now() - t0 < 3e3) setTimeout(step, calm ? 80 : 30);
     };
     step();
   },
@@ -2614,6 +2663,7 @@ const actions = {
   }
 };
 document.addEventListener("click", (e) => {
+  UI.pressed = e.target.closest('a[href^="#/"]');
   const a = e.target.closest('a[href^="#/album/"]');
   UI.coverFrom = a && !e.target.closest("[data-act]") ? $(".art img", a) || (a.matches(".art") ? $("img", a) : null) : null;
 }, true);
@@ -2735,11 +2785,11 @@ function onHash() {
     UI.block();
   }
   const t = UI.trail, h = location.hash;
-  UI.scrolls[t[t.length - 1]] = $("#main").scrollTop;
+  UI.scrolls[t[t.length - 1]] = UI.place(h);
   const back = t.length > 1 && t[t.length - 2] === h;
   if (back) t.pop();
   else if (t[t.length - 1] !== h) t.push(h);
-  UI.backTo = back ? UI.scrolls[h] || 0 : 0;
+  UI.backTo = back ? UI.scrolls[h] || null : null;
   UI.navs = (UI.navs || 0) + 1;
   UI.render();
 }

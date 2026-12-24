@@ -23,7 +23,6 @@ stale=$(grep -v "?v=$VER\"" <<<"$refs" || true)
 [[ -z $stale ]] || { echo "app/index.html: update ?v= to $VER on: $stale" >&2; exit 1; }
 # iOS 12 (iPhone 6) can't read the app's newer syntax (?. ?? ||= …): write an older-style copy to app/legacy/, which
 # index.html loads on such phones. Commit it: the installer only downloads the repository.
-rm -rf app/legacy; mkdir -p app/legacy
 ESB=(npx --yes esbuild@0.24.0)
 # One list of the app's scripts: the one index.html loads. The service worker keeps its own two (normal and legacy);
 # a script missing there would work online and be gone without a connection, so the build stops when they differ.
@@ -35,6 +34,7 @@ SCRIPTS=$(node -e '
   const missing = load.filter((n) => !shell.includes(`\x27${n}.js\x27`));
   if (missing.length || old.join() !== load.join()) { console.error("app/sw.js: SHELL_FILES differs from the scripts in index.html" + (missing.length ? ": " + missing : " (legacy list)")); process.exit(1); }
   console.log(load.join(" "));')
+rm -rf app/legacy; mkdir -p app/legacy
 for n in $SCRIPTS; do f=$n.js
   "${ESB[@]}" "app/$f" --target=safari12 --log-level=warning --legal-comments=inline --outfile="app/legacy/$f"
 done

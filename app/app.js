@@ -240,7 +240,11 @@ const API = {
     }
     if (SignIn.at && !res.headers.get('X-Mare-Offline') && method === 'ping') SignIn.accepted();
     if (res.headers.get('X-Mare-Offline')) Object.defineProperty(body, 'fromMemory', { value: true }); // service worker, server unreachable
-    else if (cache) this.cache.set(key, { t: Date.now(), v: body });
+    else if (cache) {
+      // Nobody asks for an answer older than half an hour: without this an app left open for days keeps all of them.
+      for (const [k, x] of this.cache) if (Date.now() - x.t > 30 * MIN) this.cache.delete(k);
+      this.cache.set(key, { t: Date.now(), v: body });
+    }
     return body;
   },
   bust() { this.cache.clear(); },
@@ -455,6 +459,17 @@ function section(title, body, link) {
 }
 const shelf = (items, card = albumCard) => items.length ? `<div class="shelf">${items.map(card).join('')}</div>` : '';
 const grid = (items, card = albumCard) => `<div class="grid">${items.map(card).join('')}</div>`;
+// The same for a list that may be very long (a decade, a label), put in the place of el: 60 cards, and the next 60 when
+// the end comes near (UI.watchMore presses the button). Everything is known already, so nothing is asked for.
+function longGrid(el, items, card = albumCard) {
+  let n = 60;
+  el.outerHTML = `<div id="album-grid" class="grid">${items.slice(0, n).map((x) => card(x)).join('')}</div>
+    <div class="load-more"><button class="btn" id="more"${items.length > n ? '' : ' hidden'}>Load more</button></div>`;
+  $('#more').onclick = () => {
+    $('#album-grid').insertAdjacentHTML('beforeend', items.slice(n, n += 60).map((x) => card(x)).join(''));
+    $('#more').hidden = n >= items.length;
+  };
+}
 
 // into: the id of a list drawn before (a long page loading in steps): these songs join it, so a row plays on through
 // everything loaded and the numbers keep counting.
@@ -512,9 +527,10 @@ function fitTitle(el) {
   const fit = () => {
     el.style.fontSize = '';
     const size = parseFloat(getComputedStyle(el).fontSize), room = el.clientWidth;   // before the word may stretch the column
-    el.style.overflowWrap = 'normal'; el.style.width = 'min-content';
+    const free = { overflowWrap: 'normal', hyphens: 'manual', width: 'min-content', maxWidth: 'none', flex: 'none' };   // as wide as its longest word
+    Object.assign(el.style, free);
     const word = el.getBoundingClientRect().width;
-    el.style.overflowWrap = el.style.width = '';
+    for (const k in free) el.style[k] = '';
     if (word > room) el.style.fontSize = Math.max(34, Math.floor(size * room / word) - 1) + 'px';
   };
   fit();
@@ -1678,6 +1694,7 @@ View.album = async (main, params, id) => {
     <div id="album-more"></div>`;
   if (UI.vt) $('.sleeve-front .art', main).style.viewTransitionName = 'cover';
   applyTint($('.sleeve-front', main), API.cover(a.coverArt, 300));
+  fitTitle($('.sleeve-front h1', main));
   markPlaying();
   // Liner notes: Navidrome's album description (from its metadata agents), when there is one.
   API.call('getAlbumInfo2', { id }, { cache: 30 * MIN }).then((r) => {
@@ -1838,22 +1855,40 @@ View.favorites = async (main) => {
   markPlaying();
 };
 
+// Every album of a genre, loaded in steps like the Albums page (a big genre has hundreds).
 View.genre = async (main, params, name) => {
   name = decodeURIComponent(name);
-  main.innerHTML = `<div class="page-head"><h1 class="page-title">${esc(name)}</h1>
-    <div class="detail-actions"><button class="btn btn-primary" data-act="radio-genre" data-id="${esc(name)}">${icon('radio')}${esc(name)} Radio</button></div></div><div id="g"></div>`;
-  const list = await albums('byGenre', 120, 0, { genre: name });
-  if (UI.route.id !== encodeURIComponent(name) && UI.route.id !== name) return;
-  $('#g').outerHTML = list.length ? grid(list) : '<div class="empty"><h3>No albums in this genre</h3></div>';
+  const route = UI.route;
+  main.innerHTML = `<div class="page-head"><h1 class="page-title anyname ${titleSize(name).replace(/^ class="|"$/g, '')}">${esc(name)}</h1>
+    <div class="detail-actions"><button class="btn btn-primary" data-act="radio-genre" data-id="${esc(name)}">${icon('radio')}${esc(name)} Radio</button></div></div>
+    <div id="album-grid" class="grid"></div><div class="load-more"><button class="btn" id="more" hidden>Load more</button></div>`;
+  fitTitle($('.page-title', main));
+  let offset = 0;
+  const size = 60;
+  const more = async () => {
+    const list = await albums('byGenre', size, offset, { genre: name });
+    if (UI.route !== route) return;   // another page (or another genre) was opened meanwhile
+    $('#album-grid').insertAdjacentHTML('beforeend', list.map((a) => albumCard(a)).join(''));
+    offset += list.length;
+    $('#more').hidden = list.length < size;
+    if (!offset) $('#album-grid').outerHTML = '<div class="empty"><h3>No albums in this genre</h3></div>';
+  };
+  $('#more').onclick = () => run(more);
+  await more();
 };
 
 View.decade = async (main, params, start) => {
-  const from = parseInt(start, 10) || 2000, to = from + 9;
+  const from = parseInt(start, 10) || 2000, to = from + 9, route = UI.route;
   main.innerHTML = `<div class="page-head"><h1 class="page-title">The ${from}s</h1>
     <div class="detail-actions"><button class="btn btn-primary" data-act="radio-decade" data-id="${from}">${icon('radio')}${from}s Radio</button></div></div><div id="d"></div>`;
-  const list = await albums('byYear', 200, 0, { fromYear: from, toYear: to });
-  if (UI.route.id !== start) return;
-  $('#d').outerHTML = list.length ? grid(shuffleArr(list).slice(0, 120)) : '<div class="empty"><h3>Nothing from this decade yet</h3></div>';
+  // From the catalog: every album, by the year its own page shows. Navidrome's list goes by the year of the release (a
+  // 1975 record reissued in 2015 is missing from the seventies) and stops at the 200 oldest, so it only stands in until
+  // the library has been read.
+  const list = Catalog.named() ? Catalog.byYear(from, to)
+    : shuffleArr(await albums('byYear', 200, 0, { fromYear: from, toYear: to })).slice(0, 120);
+  if (UI.route !== route) return;
+  if (list.length) longGrid($('#d'), list, Names.yearCard);
+  else $('#d').outerHTML = '<div class="empty"><h3>Nothing from this decade yet</h3></div>';
 };
 
 View.library = async (main) => {
@@ -1973,7 +2008,8 @@ const UI = {
     const img = this.coverFrom;
     this.coverFrom = null;
     let p;
-    const start = () => { p = view(main, r.params, r.id); return p; };
+    // (the cover animation calls this a moment later: by then the listener may have gone back already)
+    const start = () => { p = this.route === r ? view(main, r.params, r.id) : Promise.resolve(); return p; };
     // Not on iPhone/iPad: the snapshot it takes of the whole page made opening an album feel slow there.
     if (img && img.isConnected && r.name === 'album' && document.startViewTransition && !Player.volLocked && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
       img.style.viewTransitionName = 'cover';
@@ -1990,27 +2026,49 @@ const UI = {
       if (turned) { main.classList.remove('turn'); void main.offsetWidth; main.classList.add('turn'); }
       start();
     }
-    try { await p; this.backButton(r, main, true); this.restoreScroll(); }
+    // A page that was left before it was ready has nothing more to say: the screen belongs to the next one.
+    try { await p; if (this.route !== r) return; this.backButton(r, main, true); this.restoreScroll(); }
     catch (e) {
+      if (this.route !== r) return;
       main.innerHTML = `<div class="empty"><h3>Couldn't load this page</h3><p>${esc(e.message)}</p><button class="btn" data-act="reload">Try again</button></div>`;
     }
   },
 
   // Phone: a back arrow on every page that isn't one of the three tabs. Pages that open with a colour header to the
   // top edge (album, artist, playlist) carry it on that header; the others make room for it above their title.
-  trail: [location.hash], scrolls: {}, backTo: 0,
+  trail: [location.hash], scrolls: {}, backTo: null, pressed: null,
+  // Where the page on screen is scrolled to, and the link that was pressed on it (or the one in the middle of the screen)
+  // with its height: rows that haven't been seen yet only have a guessed height, so the number alone lands beside it.
+  place(next) {
+    const m = $('#main'), box = m.getBoundingClientRect(), links = 'a[href^="#/"]';
+    let a = this.pressed;
+    this.pressed = null;
+    if (!a || !m.contains(a) || a.getAttribute('href') !== next) {
+      const mid = m.scrollTop && document.elementFromPoint(box.left + box.width * .3, box.top + box.height / 2);
+      const el = mid && m.contains(mid) && mid.closest(`${links}, .card, .track`);
+      a = el ? (el.matches(links) ? el : $(links, el)) : null;
+    }
+    const href = a && a.getAttribute('href');
+    return { top: m.scrollTop, href, nth: a ? this.links(href).indexOf(a) : 0, y: a ? a.getBoundingClientRect().top : 0 };
+  },
+  links: (href) => $$('#main a[href]').filter((x) => x.getAttribute('href') === href),
   // Going back: scroll to where the page was. Long lists draw (and load more) in steps, so keep trying for a moment.
   restoreScroll() {
-    const y = this.backTo, m = $('#main'), t0 = Date.now(), h = location.hash;
-    this.backTo = 0;
-    if (!y) return;
-    let own = false;   // the listener took over: from the first touch or turn of the wheel the page is theirs
+    const to = this.backTo, m = $('#main'), t0 = Date.now(), h = location.hash;
+    this.backTo = null;
+    if (!to || !to.top) return;
+    let calm = 0, own = false;   // own: the listener took over: from the first touch or turn of the wheel the page is theirs
     const mine = () => { own = true; };
     for (const ev of ['touchstart', 'wheel', 'pointerdown', 'keydown']) m.addEventListener(ev, mine, { once: true, passive: true });
     const step = () => {
       if (own || location.hash !== h) return;
-      m.style.scrollBehavior = 'auto'; m.scrollTop = y; m.style.scrollBehavior = '';
-      if (Math.abs(m.scrollTop - y) > 4 && Date.now() - t0 < 3000) setTimeout(step, 100);
+      const link = to.href ? this.links(to.href)[to.nth] : null;
+      let y = link ? m.scrollTop + link.getBoundingClientRect().top - to.y : to.top;
+      if (Math.abs(y - to.top) > Math.max(m.clientHeight, to.top * .15)) y = to.top;   // the list has changed: that link moved elsewhere
+      const off = y - m.scrollTop;
+      if (Math.abs(off) > 1) { m.style.scrollBehavior = 'auto'; m.scrollTop = y; m.style.scrollBehavior = ''; }
+      calm = Math.abs(off) > 1 ? 0 : calm + 1;
+      if (calm < 8 && Date.now() - t0 < 3000) setTimeout(step, calm ? 80 : 30);   // (rows above it may still take their real height)
     };
     step();
   },
@@ -2220,8 +2278,9 @@ const actions = {
   'bio-more': (el) => { const b = el.previousElementSibling; b?.classList.toggle('clamped'); el.textContent = b?.classList.contains('clamped') ? 'Read more' : 'Show less'; },
 };
 
-// Remember which cover was clicked, so it can grow into the album page.
+// Remember which link was pressed (Back puts it at the same height) and which cover, so it can grow into the album page.
 document.addEventListener('click', (e) => {
+  UI.pressed = e.target.closest('a[href^="#/"]');
   const a = e.target.closest('a[href^="#/album/"]');
   UI.coverFrom = a && !e.target.closest('[data-act]') ? $('.art img', a) || (a.matches('.art') ? $('img', a) : null) : null;
 }, true);
@@ -2307,11 +2366,11 @@ function onHash() {
   if (!$('#np').hidden) { $('#np').hidden = true; UI.block(); }
   // The pages opened in this visit, so the back arrow knows whether there is anything to go back to.
   const t = UI.trail, h = location.hash;
-  UI.scrolls[t[t.length - 1]] = $('#main').scrollTop;   // where the page we leave was scrolled to
+  UI.scrolls[t[t.length - 1]] = UI.place(h);
   const back = t.length > 1 && t[t.length - 2] === h;
   if (back) t.pop(); else if (t[t.length - 1] !== h) t.push(h);
-  UI.backTo = back ? UI.scrolls[h] || 0 : 0;
-  UI.navs = (UI.navs || 0) + 1;   // a new visit (the globe opens un-zoomed on each)   // going back lands where you were (long lists of albums, artists…)
+  UI.backTo = back ? UI.scrolls[h] || null : null;   // going back lands where you were (long lists of albums, artists…)
+  UI.navs = (UI.navs || 0) + 1;   // a new visit (the globe opens un-zoomed on each)
   UI.render();
 }
 window.addEventListener('hashchange', onHash);

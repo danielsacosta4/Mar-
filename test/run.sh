@@ -8,8 +8,11 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 export OUT=${OUT:-test-output} PYTHONDONTWRITEBYTECODE=1; mkdir -p "$OUT"
-MOCKED="test_round14 test_round15 test_mobile test_round18_studio test_round8 test_round16_sleep test_round10 test_core test_discovery test_round3 test_round4 test_round5 test_round6 test_round7 test_round9 test_round11 test_round12 test_round13 test_round16_recent test_round16_smart test_round17 test_legacy test_streams 19:1,6 19:2,7 19:3,8 19:4,5 19:9,10,11"
-[[ -n ${SUITES:-} ]] && MOCKED=${SUITES/test_round19/19:1,6 19:2,7 19:3,8 19:4,5 19:9,10,11}
+MOCKED="test_round14 test_round15 test_mobile test_round18_studio test_round8 test_round16_sleep test_round10 test_core test_discovery test_round3 test_round4 test_round5 test_round6 test_round7 test_round9 test_round11 test_round12 test_round13 test_round16_recent test_round16_smart test_round17 test_legacy test_streams test_round19 test_round20"
+MOCKED=${SUITES:-$MOCKED}
+# The long ones run in parts, side by side (number of the round : its cases).
+MOCKED=${MOCKED/test_round19/19:1,6 19:2,7 19:3,8 19:4,5 19:9,10,11}
+MOCKED=${MOCKED/test_round20/20:1,2 20:3,9 20:4,6 20:5,8 20:7,10}
 
 # What a finished log says: every line that reports a problem, except the known ones: test_round15 a, d and f (music coming
 # back by itself after a call while the iPhone is still locked, or without Maré ever being hidden; see 1.9.1).
@@ -23,8 +26,8 @@ verdict() {   # name, exit code, log, seconds
   else echo "ok      $1 ($4 s)"; fi
 }
 one() {   # number, suite: with a mock server of its own
-  local port=$((8770 + $1)) t=$2 name=${2//[:,]/_} s=$SECONDS log mock code; name=${name/#19_/test_round19_}; log=$OUT/$name.log
-  [[ $t == 19:* ]] && { export CASES=${t#19:}; t=test_round19; }
+  local port=$((8770 + $1)) t=$2 name=${2//[:,]/_} s=$SECONDS log mock code; [[ $t == *:* ]] && name=test_round$name; log=$OUT/$name.log
+  [[ $t == *:* ]] && { export CASES=${t#*:}; t=test_round${t%%:*}; }
   MARE_MOCK_PORT=$port python3 test/mock_server.py app > "$OUT/$name.mock.log" 2>&1 & mock=$!
   sleep 1.5; MARE_MOCK_PORT=$port MARE_URL=http://127.0.0.1:$port/ python3 "test/$t.py" "$OUT" > "$log" 2>&1; code=$?
   kill "$mock"; verdict "$name" "$code" "$log" $((SECONDS - s))

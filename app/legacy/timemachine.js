@@ -41,13 +41,14 @@ const Listens = {
     const now = (/* @__PURE__ */ new Date()).getFullYear();
     return [...new Set(ys.length ? ys : [now, now - 1])].sort((a, b) => b - a);
   },
-  async year(y, onProgress) {
+  // v 2 (1.11) counts albums with guests right. old = a v 1 summary will do too (only its artists are wanted).
+  async year(y, onProgress, old = false) {
     const now = /* @__PURE__ */ new Date();
     const current = y === now.getFullYear();
     const hit = store.get(this.key(y));
-    if (hit && hit.v === 1 && (!current || Date.now() - hit.t < 6 * HOUR)) return hit;
+    if (hit && (hit.v === 2 || old && hit.v === 1) && (!current || Date.now() - hit.t < 6 * HOUR)) return hit;
     const from = new Date(y, 0, 1).getTime() / 1e3, to = Math.min(new Date(y + 1, 0, 1).getTime() / 1e3, Math.floor(Date.now() / 1e3) + 1);
-    const s = { v: 1, t: Date.now(), year: y, current, plays: 0, durN: 0, durMs: 0, artists: {}, albums: {}, songs: {}, months: Array(12).fill(0), days: Array(7).fill(0), byDay: {} };
+    const s = { v: 2, t: Date.now(), year: y, current, plays: 0, durN: 0, durMs: 0, artists: {}, albums: {}, songs: {}, months: Array(12).fill(0), days: Array(7).fill(0), byDay: {} };
     await this.each(from, to, (page) => {
       for (const l of page) {
         const m = l.track_metadata || {}, info = m.additional_info || {};
@@ -75,7 +76,8 @@ const Listens = {
       onProgress == null ? void 0 : onProgress(s.plays);
     });
     const top = (o, n) => Object.fromEntries(Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, n));
-    s.albums = top(s.albums, 60);
+    s.albumN = addUpAlbums(topOf(s.albums, 1e9)).length;
+    s.albums = topAlbums(s.albums, 60);
     s.songs = top(s.songs, 100);
     s.busiestDay = Object.entries(s.byDay).sort((a, b) => b[1] - a[1])[0] || null;
     delete s.byDay;
@@ -105,15 +107,46 @@ const splitKey = (k) => {
 const topOf = (o, n) => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, n);
 const MONTHS = Array.from({ length: 12 }, (_, i) => new Date(2e3, i, 1).toLocaleDateString(void 0, { month: "short" }));
 const WEEKDAYS = Array.from({ length: 7 }, (_, i) => new Date(2e3, 0, 2 + i).toLocaleDateString(void 0, { weekday: "short" }));
+function addUpAlbums(entries) {
+  const out = [], byName = /* @__PURE__ */ new Map();
+  for (const e of entries) {
+    const { artist, name } = splitKey(e[0]), title = norm(name) + "|" + version(name), who = eachArtist(artist);
+    const same = byName.get(title) || [];
+    const hit = same.find((x2) => who.includes(x2.who[0]) || x2.who.includes(who[0]));
+    if (hit) {
+      hit.plays += e[1];
+      hit.of.push(e);
+      continue;
+    }
+    const x = { plays: e[1], of: [e], who };
+    byName.set(title, same.concat(x));
+    out.push(x);
+  }
+  return out.sort((a, b) => b.plays - a.plays);
+}
+const topAlbums = (o, n) => Object.fromEntries(addUpAlbums(topOf(o, 1e9)).slice(0, n).flatMap((x) => x.of));
 async function matchAlbums(entries, want) {
   const out = [];
-  for (const [k, n] of entries) {
-    const { artist, name } = splitKey(k);
-    const a = await Match.album(name, artist).catch(() => null);
-    if (a && !out.some((x) => x.album.id === a.id)) out.push({ album: a, plays: n });
+  for (const x of addUpAlbums(entries).slice(0, 40)) {
+    let a = null, title;
+    for (const [k] of x.of) {
+      const { artist, name } = splitKey(k);
+      title = name;
+      a = await Match.album(name, artist).catch(() => null);
+      if (a) break;
+    }
+    if (!a) continue;
+    const own = eachArtist(a.artist), within = (p, q) => p.every((y) => q.includes(y));
+    const plays = x.of.reduce((t, [k, n]) => {
+      const who = eachArtist(splitKey(k).artist);
+      return t + (within(own, who) || within(who, own) ? n : 0);
+    }, 0) || x.plays;
+    const had = out.find((o) => o.album.id === a.id);
+    if (!had) out.push({ album: a, plays, version: version(title) });
+    else if (had.version === version(title)) had.plays += plays;
     if (out.length >= want) break;
   }
-  return out;
+  return out.sort((x, y) => y.plays - x.plays);
 }
 const OnThisDay = {
   // The most recent past year (up to 5 back) with listens on today's date.
@@ -176,7 +209,7 @@ View.year = async (main, params, yArg) => {
     if (!live()) return;
     const p = $("#year-progress");
     if (p && !store.get(Listens.key(e))) p.textContent = "Reading ".concat(e, " too, to find the artists you discovered in ").concat(y, "\u2026");
-    const es = await Listens.year(e).catch(() => null);
+    const es = await Listens.year(e, null, true).catch(() => null);
     if (es) Object.keys(es.artists).forEach((a) => seenBefore.add(norm(a)));
   }
   if (!live()) return;
@@ -193,7 +226,7 @@ View.year = async (main, params, yArg) => {
   $("#year-when").textContent = "".concat(y === now ? "So far: " : "").concat(s.plays.toLocaleString(), " plays").concat(hours != null ? " \xB7 about ".concat(hours.toLocaleString(), " hours") : "");
   $("#year-progress").textContent = "Matching your favourites to your library\u2026";
   const [albumsTop, songsTop] = await Promise.all([
-    matchAlbums(topOf(s.albums, 40), 12),
+    matchAlbums(topOf(s.albums, 1e9), 12),
     Match.many(topOf(s.songs, 40).map(([k]) => {
       const { artist, name } = splitKey(k);
       return { artist, title: name };
@@ -222,7 +255,7 @@ View.year = async (main, params, yArg) => {
   const songsList = songs.length ? newList(songs) : null;
   $("#year-body").innerHTML = '\n    <section class="front">\n      <div class="feature">\n        '.concat(hero ? '<a class="art" href="#/album/'.concat(esc(hero.album.id), '">').concat(artImg(hero.album.coverArt, 600, hero.album.name), "</a>") : "<div></div>", '\n        <div class="feature-text">\n          <span class="label">').concat(hero ? "Your album of ".concat(y) : "Your year", "</span>\n          ").concat(hero ? '<h2 class="feature-title cond'.concat(accented(hero.album.name) ? " h-acc" : "", '"><a href="#/album/').concat(esc(hero.album.id), '">').concat(esc(hero.album.name), '</a></h2>\n          <span class="feature-by">').concat(esc(hero.album.artist || ""), '</span>\n          <p class="feature-quote">').concat(playedFrom(hero.plays, y === now ? " so far this year" : " in ".concat(y)), '</p>\n          <button class="btn btn-primary" data-act="play-album" data-id="').concat(esc(hero.album.id), '">').concat(icon("play"), "Play the album</button>") : "", '\n        </div>\n        <div class="feature-strip">').concat([
     cell(s.plays.toLocaleString(), "plays"),
-    hours != null ? cell(hours.toLocaleString(), "hours, about") : cell(Object.keys(s.albums).length >= 60 ? "60+" : String(Object.keys(s.albums).length), "albums"),
+    hours != null ? cell(hours.toLocaleString(), "hours, about") : cell(s.albumN.toLocaleString(), "albums"),
     cell(Object.keys(s.artists).length.toLocaleString(), "artists"),
     earlier.length ? cell(newArtists.length.toLocaleString(), "new to you") : cell(MONTHS[busiestMonth], "busiest month")
   ].join(""), '</div>\n      </div>\n      <div class="chart"><span class="label">Your top artists</span>').concat(artistRows.slice(0, 5).join(""), "</div>\n    </section>\n    ").concat(songs.length ? '<section class="section"><div class="section-head"><h2>Your Top Songs</h2><a href="#" data-act="play-list" data-list="'.concat(songsList, '">Play your ').concat(y, "</a></div>").concat(trackRows(songs.slice(0, 10), { art: true, numbers: "index", plays: yearPlays }), "</section>") : "", "\n    ").concat(albumsTop.length ? section("Your Top Albums", '<div class="grid">'.concat(albumsTop.map((x) => albumCard(x.album).replace('<div class="card-title">', '<div class="card-when">'.concat(plural(x.plays, "play"), '</div><div class="card-title">'))).join(""), "</div>")) : "", "\n    ").concat(artistRows.length > 5 ? section("More Top Artists", '<div class="chart chart-wide">'.concat(artistRows.slice(5).join(""), "</div>")) : "", "\n    ").concat(section("Month by Month", '<p class="section-note">Your busiest month was '.concat(esc(new Date(2e3, busiestMonth, 1).toLocaleDateString(void 0, { month: "long" }))).concat(s.busiestDay ? ", and your busiest day ".concat(esc((/* @__PURE__ */ new Date(s.busiestDay[0] + "T12:00:00")).toLocaleDateString(void 0, { day: "numeric", month: "long" })), " (").concat(plural(s.busiestDay[1], "play"), ")") : "", ".</p>").concat(bars(s.months, MONTHS, busiestMonth))), "\n    ").concat(section("Day by Day", '<p class="section-note">You listen most on '.concat(esc(new Date(2e3, 0, 2 + busiestDay).toLocaleDateString(void 0, { weekday: "long" })), "s.</p>").concat(bars(s.days, WEEKDAYS, busiestDay))), "\n    ").concat(newArtists.length ? section("New to You", '<p class="section-note">'.concat(plural(newArtists.length, "artist"), " you first listened to in ").concat(y, '. The ones you played most:</p>\n      <div class="chips">').concat(newArtists.slice(0, 24).map(([a, n]) => '<span class="chip">'.concat(esc(a), " \xB7 ").concat(n, "</span>")).join(""), "</div>")) : "");

@@ -135,15 +135,19 @@ function missingCard({ id, title, artist, date, type, cover, when }) {
   View.artist = async (main, params, id) => {
     await orig(main, params, id);
     if (UI.route.id !== id || $('#artist-disco', main)) return;
+    disco(main, id);   // not waited for: MusicBrainz takes seconds, and the page counts as drawn (Back finds its place) without it
+  };
+  const disco = async (main, id) => {
+    const route = UI.route;
     const r = await API.call('getArtist', { id }, { cache: 5 * MIN }).catch(() => null);
-    if (!r || UI.route.id !== id) return;
+    if (!r || UI.route !== route || $('#artist-disco', main)) return;
     const a = r.artist;
     const box = document.createElement('div');
     box.id = 'artist-disco';
     $('#artist-similar', main)?.before(box);
     box.innerHTML = `<p class="section-note disco-wait">Checking ${esc(a.name)}'s discography on MusicBrainz…</p>`;
     const d = await Disco.forArtist(a, a.album || []).catch(() => null);
-    if (UI.route.id !== id) return;
+    if (UI.route !== route) return;   // left, or left and opened again (that visit asks for itself)
     if (!d || !d.total) { box.innerHTML = ''; return; }
     const have = d.owned.length;
     box.innerHTML = `<section class="section"><div class="section-head"><h2>Not in Your Library</h2><span class="disco-count">You have ${have} of ${plural(d.total, 'album')}</span></div>

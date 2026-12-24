@@ -604,7 +604,7 @@ document.addEventListener("visibilitychange", () => {
 (() => {
   const render = UI.render.bind(UI);
   UI.render = async function() {
-    var _a, _b;
+    var _a;
     const r = this.parse();
     if (Offline.offline && !["downloads", "settings"].includes(r.name)) {
       this.route = r;
@@ -619,31 +619,42 @@ document.addEventListener("visibilitychange", () => {
       }
     }
     const wasOffline = Offline.offline;
-    await render();
+    const drawn = render(), route = this.route;
+    await drawn;
+    if (this.route !== route) return;
     if (wasOffline && Offline.offline && this.route.name === r.name && this.route.id === r.id && Offline.count() && ($('#main > .empty [data-act="reload"]') || r.name === "home" && !$("#main img, #main .track"))) {
       location.hash = "#/downloads";
       return;
     }
     if (!wasOffline && Offline.offline && $('#main > .empty [data-act="reload"]')) return UI.render();
+    UI.watchMore();
+    decorate(this.route);
+  };
+  UI.watchMore = () => {
+    var _a;
     const more = $("#more");
-    (_b = UI._io) == null ? void 0 : _b.disconnect();
+    (_a = UI._io) == null ? void 0 : _a.disconnect();
     UI._io = null;
     if (more && "IntersectionObserver" in window) {
       const io = UI._io = new IntersectionObserver((es) => {
-        if (es[0].isIntersecting && !more.hidden && !more.disabled) more.click();
+        if (es[es.length - 1].isIntersecting && !more.hidden && !more.disabled) more.click();
       }, { root: $("#main"), rootMargin: "800px" });
       io.observe(more);
       const prev = more.onclick;
       more.onclick = async () => {
+        const list = $("#main"), h = list.scrollHeight;
         more.disabled = true;
         try {
           await prev();
         } finally {
           more.disabled = false;
+          if (UI._io === io && list.scrollHeight > h) {
+            io.unobserve(more);
+            io.observe(more);
+          }
         }
       };
     }
-    decorate(this.route);
   };
 })();
 function decorate(route) {

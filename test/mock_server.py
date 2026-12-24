@@ -525,4 +525,27 @@ def do_GET5(s):
             data=r14_wav(q,0.5); s.send_response(200); s.send_header('Content-Type','audio/wav'); s.send_header('Content-Length',str(len(data))); s.end_headers(); return s.wfile.write(data)
     return _get5(s)
 H.do_GET=do_GET5
+# 1.11 (test_round20): /__names?1 = a library with credits, labels, genres and years (mock_names.py), /__names?0 = the usual one.
+import mock_names
+NAMED=mock_names.listens(int(_dt.datetime(2025,3,1,9).timestamp()))
+_get6=H.do_GET
+def do_GET6(s):
+    u=urlparse(s.path); q={k:v[0] for k,v in parse_qs(u.query).items()}
+    if u.path=='/__names': STATE['names']=u.query=='1'; return s.send_json({'names':STATE['names']})
+    if STATE.get('names') and u.path.startswith('/rest/') and not any(STATE.get(k) for k in ('down','gate','lock','hangapi')) and q.get('t')==hashlib.md5(('secret'+q.get('s','')).encode()).hexdigest():
+        m=u.path[6:].replace('.view',''); r=mock_names.answer(m,q,albums)
+        if r is not None:
+            log.append(m+(' '+q.get('query','')+' '+q.get('songOffset','0') if m=='search3' else ''))
+            return s.send_json({"subsonic-response":{"status":"failed","version":"1.16.1",**r}} if 'error' in r else ok(**r))
+    return _get6(s)
+H.do_GET=do_GET6
+_lb6=H.lb
+def lb6(s,u):
+    if STATE.get('names') and u.path.endswith('/listens'):
+        q={k:v[0] for k,v in parse_qs(u.query).items()}; page=[l for l in NAMED if l['listened_at']<int(q.get('max_ts','9999999999'))][:int(q.get('count','25'))]
+        return s.send_json({"payload":{"count":len(page),"listens":page}})
+    if STATE.get('names') and u.path.endswith('/listening-activity') and 'all_time' in u.query:
+        return s.send_json({"payload":{"range":"all_time","listening_activity":[{"time_range":"2025","listen_count":len(NAMED),"from_ts":0,"to_ts":0}]}})
+    return _lb6(s,u)
+H.lb=lb6
 ThreadingHTTPServer(('127.0.0.1',int(os.environ.get('MARE_MOCK_PORT','8765'))),H).serve_forever()

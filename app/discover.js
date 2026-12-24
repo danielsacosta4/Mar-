@@ -13,12 +13,11 @@ const norm = (s) => String(s || '')
   .replace(/[^\p{L}\p{N}]+/gu, ' ')
   .replace(/^the /, '')
   .trim();
-// "A & B", "A feat. B", "A, B" -> ["a", "b", "a and b"]
-const artistParts = (s) => {
-  const whole = norm(s);
-  const parts = String(s || '').split(/\s*(?:,|&|\bx\b|\/|;|\bfeat\.?|\bft\.?|\bfeaturing|\bwith|\band)\s*/i).map(norm).filter(Boolean);
-  return [...new Set([whole, ...parts])];
-};
+// "A & B", "A feat. B", "A, B" -> ["a", "b"], and with the whole: ["a and b", "a", "b"]
+const eachArtist = (s) => String(s || '').split(/\s*(?:,|&|\bx\b|\/|;|\bfeaturing\b|\bfeat\b\.?|\bft\b\.?|\bwith\b|\band\b)\s*/i).map(norm).filter(Boolean);
+const artistParts = (s) => [...new Set([norm(s), ...eachArtist(s)])];
+// norm() drops "(Live)", "(Acoustic)"… from a title; this says which it was, so "Alive (Live)" isn't taken for "Alive".
+const version = (s) => (String(s || '').match(/[([][^)\]]*[)\]]|\s-\s.*$/g) || []).join(' ').toLowerCase().match(/\b(live|ao vivo|acoustic|demos?|instrumentals?|remix(?:es|ed)?)\b/)?.[1] || '';
 const sameArtist = (a, b) => {
   const A = artistParts(a), B = artistParts(b);
   return A.some((x) => B.includes(x));
@@ -141,7 +140,8 @@ const Match = {
     if (!want) return null;
     const q = String(name).replace(/[([].*?[)\]]/g, ' ').replace(/[^\p{L}\p{N}' ]+/gu, ' ').replace(/\s+/g, ' ').trim();
     const r = await API.call('search3', { query: q || name, albumCount: 20, songCount: 0, artistCount: 0 }, { cache: 30 * MIN });
-    const list = r.searchResult3?.album || [];
+    const list = r.searchResult3?.album || [], v = version(name);
+    list.sort((a, b) => (version(b.name) === v) - (version(a.name) === v));   // the live one for the live one, when there are two
     return list.find((a) => norm(a.name) === want && sameArtist(a.artist, artist))
       || list.find((a) => norm(a.name) === want && (norm(a.artist).includes(norm(artist)) || norm(artist).includes(norm(a.artist))))
       || null;

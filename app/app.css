@@ -386,6 +386,66 @@ h1, h2, h3 { text-wrap: balance; }
 .credits dt { font: 700 11px var(--font); text-transform: uppercase; letter-spacing: .12em; color: var(--ink-2); }
 .credits dd { margin: 2px 0 0; font: 16.5px/1.35 var(--font-serif); }
 
+/* ---------- Names that open something (1.11): credits, a person, a label, a year ---------- */
+/* Links in reading text: a thin line under the words. (Phones have no hover to show them, and red is for what's playing.) */
+.credits a, .credits button, .detail-meta a { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; -webkit-text-decoration-color: var(--ink-3); text-decoration-color: var(--ink-3); }
+.credits button { font: inherit; }
+.credits dd { overflow-wrap: anywhere; }
+.credits .nm { display: inline-block; max-width: 100%; }   /* a name is not broken in two unless it is longer than the line */
+.credits-box { display: grid; gap: 16px; justify-items: start; }
+.credits-box .credits { width: 100%; }
+.credits-all { font: 700 11.5px/1.3 var(--font); text-transform: uppercase; letter-spacing: .12em; border-bottom: 2px solid currentColor; padding-bottom: 3px; white-space: nowrap; }
+@media (hover: hover) { .credits a:hover, .credits button:hover, .credits-all:hover { color: var(--accent); text-decoration-color: currentColor; } }
+/* Under an album's title: the words, then the quality label, which starts at the edge when it needs a line of its own. */
+.sleeve-front .detail-meta { opacity: 1; }
+.sleeve-front .detail-meta a { -webkit-text-decoration-color: rgba(var(--on-tint), .5); text-decoration-color: rgba(var(--on-tint), .5); }
+@media (hover: hover) { .sleeve-front .detail-meta a:hover { text-decoration-color: currentColor; } }
+.meta-words { margin-right: 6px; }
+.meta-plays { white-space: nowrap; }
+.sleeve-front .detail-meta .qbadge { margin-left: 0; }
+/* On an album's or a person's colour the red ring of the keyboard can't always be seen. */
+.sleeve-front :focus-visible, .profile :focus-visible { outline-color: rgb(var(--on-tint)); }
+/* What somebody did on an album, under its artist. */
+.card-role { margin-top: 6px; font: 700 10.5px/1.45 var(--font); text-transform: uppercase; letter-spacing: .08em; }
+.card-role span { margin-right: 6px; }
+.card-role .n { margin: 0; color: var(--ink-2); white-space: nowrap; }
+#artist-credits .disco-count { flex: none; }
+#artist-credits.waiting ~ * { display: none; }   /* nothing is pushed down when the credits arrive (Names.also) */
+/* Somebody without a picture: the name has the whole header. */
+.profile.no-photo { grid-template-columns: minmax(0, 1fr); min-height: 0; }
+.profile.no-photo .profile-text { padding-top: 56px; }
+.names-none { margin: 30px 0 0; }
+/* A label, a year: what it is and how many albums, then the name. */
+.names-head { flex-wrap: nowrap; }
+.names-head > div { flex: 1 1 auto; min-width: 0; }
+.names-head .label { margin-bottom: 10px; }
+/* A genre, a label: any name of any length. */
+.anyname { min-width: 0; max-width: 100%; overflow-wrap: anywhere; -webkit-hyphens: auto; hyphens: auto; }
+.anyname.h-long { font-size: clamp(44px, 5vw, 80px); }
+.anyname.h-xlong { font-size: clamp(34px, 3.6vw, 60px); }
+.anyname.h-acc { line-height: 1.02; }
+.page-head > .anyname { flex: 1 1 auto; }
+.names-head > a { flex: none; margin-bottom: 6px; }
+.names-wait .section-note { margin: 0 0 16px; }
+/* Fingers: the same look with more room. Lines with links stand 40 px apart, so the next line isn't tapped instead. */
+.touch .credits a, .touch .credits button, .touch .credits-all { position: relative; }
+.touch .credits a::after, .touch .credits button::after { content: ""; position: absolute; top: -10px; right: -3px; bottom: -10px; left: -3px; }
+.touch .credits-all::after { content: ""; position: absolute; top: -15px; right: -6px; bottom: -13px; left: -6px; }
+.touch .credits dd.doors { margin: -7px 0 -9px; line-height: 40px; }
+@media (min-width: 701px) { .touch .credits { row-gap: 34px; } }   /* on an iPad: further from the next credit than its own lines are apart */
+@media (max-width: 700px) {
+  /* Credits as a list with lines, like "Your copy" under it: a row is as tall as a thumb. */
+  .credits { grid-template-columns: minmax(0, 1fr); gap: 0; border-bottom: 1px solid var(--line); }
+  .credits div { display: grid; grid-template-columns: 116px minmax(0, 1fr); gap: 0 12px; padding: 8px 0; border-top: 1px solid var(--line); }
+  .credits dt { padding-top: 7px; line-height: 1.3; overflow-wrap: anywhere; }
+  .credits dd { margin: 0; font-size: 17px; line-height: 27px; }
+  .touch .credits dd.doors { margin: -6px 0; }
+  .profile.no-photo { grid-template-rows: auto; }
+  .profile.no-photo .profile-text { padding-top: calc(max(10px, env(safe-area-inset-top)) + 60px); }   /* room for the back arrow */
+  .anyname.h-long { font-size: 46px; }
+  .anyname.h-xlong { font-size: 34px; }
+}
+
 /* ---------- Artist: a magazine profile ---------- */
 .profile {
   position: relative; margin: -30px -44px 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 38%);
@@ -838,8 +898,9 @@ input[type="range"]:hover::-webkit-slider-thumb, input[type="range"]:focus-visib
 .switch input:disabled + span { opacity: .45; }
 
 /* ---------- Big libraries ---------- */
-.track { content-visibility: auto; contain-intrinsic-size: auto 50px; }
-.grid > .card { content-visibility: auto; contain-intrinsic-size: auto 240px; }
+/* (the guessed heights are those of the content alone: a row of 50 px has 9 px of padding and line) */
+.track { content-visibility: auto; contain-intrinsic-size: auto 42px; }
+.grid > .card { content-visibility: auto; contain-intrinsic-size: auto 260px; }
 .az {
   position: sticky; top: -30px; z-index: 2; display: flex; flex-wrap: wrap; gap: 0;
   padding: 8px 0; margin: 0 0 8px; background: var(--bg); border-bottom: 2px solid var(--rule);
@@ -992,7 +1053,7 @@ input[type="range"]:hover::-webkit-slider-thumb, input[type="range"]:focus-visib
   .feature { margin-right: -44px; padding-right: 44px; }
   .chart { padding-left: 0; }
   .sleeve { grid-template-columns: minmax(0, 1fr); }
-  .sleeve-front { position: static; grid-template-columns: minmax(0, 260px) minmax(0, 1fr); align-items: end; }
+  .sleeve-front { position: static; grid-template-columns: minmax(0, min(260px, 44%)) minmax(0, 1fr); align-items: end; }
   .sleeve-back { padding-left: 44px; }
   .profile-cols { grid-template-columns: minmax(0, 1fr); }
 }

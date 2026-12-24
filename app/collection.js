@@ -30,44 +30,122 @@ const RATED_KEEP = ['id', 'title', 'artist', 'artistId', 'album', 'albumId', 'co
 const fromCatalog = (list) => list.map((s) => { const live = Songs.get(s.id); return live && 'isDir' in live ? live : register([s])[0]; });
 const playsKnown = (s) => ({ ...Object.fromEntries(RATED_KEEP.filter((k) => s[k] != null).map((k) => [k, s[k]])), playCount: s.playCount || 0 });
 
+// 1.11 (v 3): which names on an album page lead somewhere. Keeping everybody's credits could take a million characters
+// or more, so only the ids of people found on two albums or more are kept: a link to the album you came from is no use.
+// onTwo() collects the keys met on two different albums, each with the name it was met under.
+const onTwo = () => {
+  const first = new Map(), many = new Map();
+  return { many, add(key, album, name) {
+    const a = first.get(key);
+    if (a === undefined) first.set(key, album);
+    else if (a !== album && !many.has(key)) many.set(key, name);
+  } };
+};
+// names.js is loaded later and knows which names say nothing ("n/a") and which Navidrome's search can't find.
+const emptyName = (n) => typeof Names === 'undefined' ? !n || /^(n\/?a|none|unknown)$/i.test(n) : !n || Names.plain(n);
+const findable = (n) => typeof Names === 'undefined' || !!Names.words(n);
+// Navidrome keeps "ECM" and "Ecm" as one label or genre, so they are one here too.
+const nameKey = (n) => String(n || '').trim().toLowerCase();
+
 const Catalog = {
-  data: null,
+  data: null,              // { v: 3, at, scan, songs, albums: { id: [see build] }, rated: [song], labels: [name], people: [id], genres: [name] }
   building: null,
   progress: null,          // { done, total } while reading
+  late: [],                // ratings given while reading
+  // v 2 (before 1.11) lacks only the names: it stays in use until the library has been read again.
   load() {
     if (!this.data) {
       const d = store.get('catalog');
-      this.data = d && d.v === 2 ? d : null;
+      this.data = d && (d.v === 2 || d.v === 3) ? d : null;
     }
     return this.data;
   },
-  save() { store.set('catalog', this.data); },
+  save() { return store.set('catalog', this.data); },
   album(id) { return this.load()?.albums[id] || null; },
 
-  // Read again when Navidrome's last scan changed, or once a week.
+  // Read again when Navidrome's last scan changed, or once a week. Only a whole read replaces what load() gives: one that
+  // fails half way (or a page that is closed) changes nothing, and the next start tries again.
   async ensure() {
     if (this.building) return this.building;
     const st = await API.call('getScanStatus').then((r) => r.scanStatus || {}).catch(() => null);
     const d = this.load();
     if (st?.scanning) return d;
-    const stale = !d || (st && st.lastScan && st.lastScan !== d.scan) || Date.now() - d.at > 7 * 24 * HOUR;
+    const stale = !d || d.v < 3 || (st && st.lastScan && st.lastScan !== d.scan) || Date.now() - d.at > 7 * 24 * HOUR;
     return stale ? this.build(st) : d;
   },
 
+  /* ---------- names that lead somewhere: true only for two albums or more, nothing at all before v 3 is there ---------- */
+  named() { return this.load()?.v === 3; },
+  person(id) { return !!this.index()?.people.has(id); },
+  genre(name) { return !!this.index()?.genres.has(nameKey(name)); },
+  labelCount(name) { return this.index()?.labels.get(nameKey(name))?.length || 0; },
+  yearCount(y) { return this.index()?.years.get(+y)?.length || 0; },
+  byLabel(name) { return this.list(this.index()?.labels.get(nameKey(name))); },
+  // The year each album shows. (Navidrome's own list by year goes by the file's date: a remaster of 1975 is under 2015.)
+  byYear(from, to = from) {
+    const ids = [];
+    this.index()?.years.forEach((l, y) => { if (y >= +from && y <= +to) ids.push(...l); });
+    return this.list(ids);
+  },
+  // Newest first, then by artist and name.
+  list(ids = []) {
+    const { albums } = this.data || {};
+    return ids.map((id) => { const a = albums[id]; return { id, name: a[0], artist: a[1], coverArt: a[2], year: a[16] }; })
+      .sort((x, y) => y.year - x.year || x.artist.localeCompare(y.artist) || x.name.localeCompare(y.name));
+  },
+  // Worked out once for each catalog: an album page asks about every name on it.
+  index() {
+    if (!this.named()) return null;
+    const d = this.data;
+    if (this.ix?.of !== d) {
+      const years = new Map(), labels = new Map(), names = d.labels.map(nameKey);
+      const put = (map, k, id) => { const l = map.get(k); if (!l) map.set(k, [id]); else if (l[l.length - 1] !== id) l.push(id); };
+      for (const [id, a] of Object.entries(d.albums)) {
+        if (a[16]) put(years, a[16], id);
+        for (const n of a[17]) put(labels, names[n], id);
+      }
+      this.ix = { of: d, years, labels, people: new Set(d.people), genres: new Set(d.genres.map(nameKey)) };
+    }
+    return this.ix;
+  },
+
   build(st) {
+    if (this.building) return this.building;
+    this.late = [];
     this.building = (async () => {
       const albums = {}, rated = [];
       const size = 500;
-      let offset = 0, total = 0;
+      let offset = 0, total = 0, albumOffset = 0, albumCount = size;
+      const labels = new Map(), facts = new Map();                    // label name -> number; album id -> [year, label numbers, cover]
+      const people = onTwo(), genres = onTwo(), owners = new Set();   // owners: ids of album artists
+      const met = (p, id) => { if (p && p.id) people.add(p.id, id, p.name || ''); };
+      const own = (p, id) => { if (p && p.id) { met(p, id); owners.add(p.id); } };
+      const kind = (name, id) => { if (name) genres.add(nameKey(name), id, name); };
+      const readAlbum = (al) => {
+        const nums = [];
+        for (const { name } of al.recordLabels || []) {
+          const n = String(name || '').trim();
+          if (!labels.has(n)) { if (emptyName(n)) continue; labels.set(n, labels.size); }
+          if (!nums.includes(labels.get(n))) nums.push(labels.get(n));
+        }
+        facts.set(al.id, [+al.year || 0, nums, al.coverArt]);
+        for (const p of al.artists || []) own(p, al.id);
+        own({ id: al.artistId, name: al.artist }, al.id);
+        for (const g of al.genres || []) kind(g.name, al.id);
+        kind(al.genre, al.id);
+      };
       this.progress = { done: 0, total: st?.count || 0 };
       UI.collectionTick?.();
       for (;;) {
-        const r = await API.call('search3', { query: '', songCount: size, songOffset: offset, albumCount: 0, artistCount: 0 });
-        const songs = r.searchResult3?.song || [];
+        // Labels and the year shown are only told per album. The albums come along in the same answers, without a request
+        // more: each has at least one song, so they are through first.
+        const r = await API.call('search3', { query: '', songCount: size, songOffset: offset, albumCount, ...(albumCount ? { albumOffset } : {}), artistCount: 0 });
+        const songs = r.searchResult3?.song || [], more = r.searchResult3?.album || [];
+        if (albumCount) { more.forEach(readAlbum); albumOffset += more.length; if (more.length < size) albumCount = 0; }
         for (const s of songs) {
           if (!s.albumId) continue;
-          // [name, artist, cover, fmt, dMin, dMax, rMin, rMax, kbps·sec, secs, bytes, songs, tagged, lossy, rating, added 'YYYY-MM']
-          const a = albums[s.albumId] || (albums[s.albumId] = [s.album || '', s.displayAlbumArtist || s.artist || '', s.coverArt || s.albumId, '', 99, 0, 1e9, 0, 0, 0, 0, 0, 0, 0, 0, '']);
+          // [name, artist, cover, fmt, dMin, dMax, rMin, rMax, kbps·sec, secs, bytes, songs, tagged, lossy, rating, added 'YYYY-MM', year shown, label numbers]
+          const a = albums[s.albumId] || (albums[s.albumId] = [s.album || '', s.displayAlbumArtist || s.artist || '', s.coverArt || s.albumId, '', 99, 0, 1e9, 0, 0, 0, 0, 0, 0, 0, 0, '', 0, []]);
           const fmt = String(s.suffix || '').toUpperCase();
           if (fmt && !a[3].split('/').includes(fmt)) a[3] = a[3] ? a[3] + '/' + fmt : fmt;
           if (s.bitDepth) { a[4] = Math.min(a[4], s.bitDepth); a[5] = Math.max(a[5], s.bitDepth); }
@@ -79,6 +157,13 @@ const Catalog = {
           if (hasGain(s)) a[12]++;
           if (!isLossless(s)) a[13]++;
           if (s.userRating) rated.push(playsKnown(s));
+          if (s.year > a[16]) a[16] = s.year;                         // stays only when the album itself wasn't told
+          for (const c of s.contributors || []) met(c.artist, s.albumId);
+          for (const p of s.artists || []) met(p, s.albumId);
+          for (const p of s.albumArtists || []) own(p, s.albumId);
+          if (!s.artists) met({ id: s.artistId, name: s.artist }, s.albumId);
+          for (const g of s.genres || []) kind(g.name, s.albumId);
+          kind(s.genre, s.albumId);
         }
         total += songs.length;
         offset += songs.length;
@@ -86,8 +171,17 @@ const Catalog = {
         UI.collectionTick?.();
         if (songs.length < size) break;
       }
-      for (const a of Object.values(albums)) { if (a[4] === 99) a[4] = 0; if (a[6] === 1e9) a[6] = 0; }
-      this.data = { v: 2, at: Date.now(), scan: st?.lastScan || '', songs: total, albums, rated };
+      for (const [id, a] of Object.entries(albums)) {
+        if (a[4] === 99) a[4] = 0;
+        if (a[6] === 1e9) a[6] = 0;
+        const f = facts.get(id);
+        if (f) { a[16] = f[0]; a[17] = f[1]; if (f[2]) a[2] = f[2]; }   // its own cover: the one its other cards already show
+      }
+      // Somebody the search can't find (坂本龍一) leads somewhere only when Navidrome lists albums of theirs.
+      const ids = [...people.many].filter(([id, name]) => owners.has(id) || findable(name)).map(([id]) => id);
+      this.data = { v: 3, at: Date.now(), scan: st?.lastScan || '', songs: total, albums, rated, labels: [...labels.keys()], people: ids, genres: [...genres.many.values()] };
+      for (const [s, n] of this.late) this.rate(s, n);
+      await sleep(0);   // working it out and writing it down are two short jobs instead of one long one
       this.save();
       return this.data;
     })().finally(() => { this.building = null; this.progress = null; this.paint(); UI.collectionTick?.(); });
@@ -125,12 +219,16 @@ const Catalog = {
   },
 
   setRating(song, n) {
-    const d = this.load();
-    if (!d) return;
+    if (this.building) this.late.push([song, n]);   // the read may already be past this song
+    if (!this.load()) return;
+    this.rate(song, n);
+    this.save();
+  },
+  rate(song, n) {
+    const d = this.data;
     d.rated = d.rated.filter((x) => x.id !== song.id);
     // A song as Navidrome sent it (Subsonic songs carry isDir) tells its plays; one from an older catalog doesn't.
     if (n) d.rated.push({ ...('isDir' in song ? playsKnown(song) : Object.fromEntries(RATED_KEEP.filter((k) => song[k] != null).map((k) => [k, song[k]]))), userRating: n });
-    this.save();
   },
 };
 
@@ -209,7 +307,7 @@ Object.assign(actions, {
     return Rating.set(box.dataset.kind, box.dataset.id, n === cur ? 0 : n);   // tapping the current rating clears it
   },
   'mix-top': async () => {
-    const d = await Catalog.ensure();
+    const d = Catalog.load() || await Catalog.ensure();   // plays at once, also while the library is being read again
     const rated = (d?.rated || []).slice();
     const best = rated.filter((s) => s.userRating === 5);
     const list = best.length >= 10 ? best : rated.filter((s) => s.userRating >= 4);
