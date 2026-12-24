@@ -708,6 +708,8 @@ h3 {
   font: 800 22px/1 var(--font-display);
   font-stretch: 72%;
   text-transform: uppercase;
+  padding-top: .16em;
+  margin-top: -.16em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

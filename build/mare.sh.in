@@ -81,6 +81,10 @@ fetch_app() {   # fetch_app DIR -> the app's files in DIR, APP_VERSION set
   APP_VERSION=${APP_VERSION:-$MARE_VERSION}
 }
 
+# Caddy waits for open streams before it stops (5 s by default, in which nothing else is answered). Told to quit first,
+# it is back within a few hundredths of a second, and the song that was playing carries on.
+restart_caddy() { systemctl kill -s QUIT caddy >/dev/null 2>&1 || true; systemctl restart caddy || true; }
+
 caddyfile() {   # caddyfile NAVIDROME_URL
   local url=${1%/} scheme hostport base rewrite="" tls=""
   scheme=$(sed -E 's#^(https?)://.*#\1#' <<<"$url")
@@ -92,6 +96,27 @@ caddyfile() {   # caddyfile NAVIDROME_URL
 # Maré — written by mare.sh; re-running the script rewrites this file.
 {
 	admin off
+	# A restart waits for the song being streamed; one second is enough, the player picks it up again where it was.
+	grace_period 1s
+	# When Navidrome is down, Caddy notes every call it couldn't pass on, address included, and the address of a Navidrome
+	# call carries its sign-in. Those parts (and the page a call came from) stay out of the container's log.
+	log default {
+		format filter {
+			wrap json
+			fields {
+				request>uri query {
+					delete u
+					delete p
+					delete t
+					delete s
+					delete apiKey
+					delete code
+					delete state
+				}
+				request>headers>Referer delete
+			}
+		}
+	}
 }
 
 :80 {
@@ -113,7 +138,7 @@ caddyfile() {   # caddyfile NAVIDROME_URL
 		rewrite * /ws/2{uri}
 		reverse_proxy https://musicbrainz.org {
 			header_up Host musicbrainz.org
-			header_up User-Agent "Mare/${MARE_VERSION%.*} ( https://github.com/danielsacosta4/Mar- )"
+			header_up User-Agent "Mare/1 ( https://github.com/danielsacosta4/Mar- )"
 			header_up -X-Forwarded-For
 			header_up -X-Real-IP
 		}
@@ -124,7 +149,7 @@ caddyfile() {   # caddyfile NAVIDROME_URL
 		rewrite * /oauth2{uri}
 		reverse_proxy https://musicbrainz.org {
 			header_up Host musicbrainz.org
-			header_up User-Agent "Mare/${MARE_VERSION%.*} ( https://github.com/danielsacosta4/Mar- )"
+			header_up User-Agent "Mare/1 ( https://github.com/danielsacosta4/Mar- )"
 			header_up -X-Forwarded-For
 			header_up -X-Real-IP
 		}
@@ -145,6 +170,15 @@ caddyfile() {   # caddyfile NAVIDROME_URL
 		root * /var/lib/mare/geo
 		header Cache-Control "no-cache"
 		file_server
+	}
+
+	# The listening history kept by this container (mare-story, a program of its own on a local port). It checks the
+	# Navidrome sign-in itself. Without it (or while it is away) this answers 502, which the app reads as "not there".
+	handle /story/* {
+		reverse_proxy 127.0.0.1:7345 {
+			header_up -X-Forwarded-For
+			header_up -X-Real-IP
+		}
 	}
 
 	# The app.
@@ -289,7 +323,7 @@ apply_local() {
   cmp -s "$cf.new" "$cf" || changed=1
 
   mv "$www/mare" "$www/mare.old" && mv "$www/mare.new" "$www/mare"
-  if ((changed)); then cp -p "$cf" "$cf.old"; mv "$cf.new" "$cf"; systemctl restart caddy || true; else rm -f "$cf.new"; fi
+  if ((changed)); then cp -p "$cf" "$cf.old"; mv "$cf.new" "$cf"; restart_caddy; else rm -f "$cf.new"; fi
   for _ in $(seq 1 10); do
     # Read the whole file first: "curl | grep -q" stops reading at the version line, curl then reports a failed write,
     # and with a big enough app.js a healthy release was undone (1.10.0 passed 7 times in 10, 1.10.1 never).
@@ -299,7 +333,7 @@ apply_local() {
   done
   if ((!okh)); then   # put everything back
     rm -rf "$www/mare"; mv "$www/mare.old" "$www/mare"
-    if ((changed)); then mv "$cf.old" "$cf"; systemctl restart caddy || true; fi
+    if ((changed)); then mv "$cf.old" "$cf"; restart_caddy; fi
     refuse "Version $new did not start here and was undone. Waiting for the next release."
   fi
 

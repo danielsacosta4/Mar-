@@ -1,6 +1,6 @@
 /* Maré — a Navidrome (Subsonic / OpenSubsonic) web client. */
 'use strict';
-window.MARE_VERSION = '1.10.1';
+window.MARE_VERSION = '1.11.0';
 
 /* ================= Utilities ================= */
 
@@ -1652,9 +1652,6 @@ View.album = async (main, params, id) => {
   const starred = !!a.starred;
   if (starred) UI.starredAlbums.add(a.id); else UI.starredAlbums.delete(a.id);
   const total = songs.reduce((t, s) => t + (s.duration || 0), 0);
-  const genre = a.genre || songs.find((s) => s.genre)?.genre;
-  const plays = songs.reduce((t, s) => t + (s.playCount || 0), 0);
-  const meta = [a.year, genre, plays && `${plural(plays, 'song')} played`].filter(Boolean).join(' · ');
   main.innerHTML = `<article class="sleeve">
       <header class="sleeve-front">
         <div class="art">${artImg(a.coverArt, 600, a.name)}</div>
@@ -1662,7 +1659,7 @@ View.album = async (main, params, id) => {
           <div class="detail-kicker">${a.isCompilation ? 'Compilation' : 'Album'}</div>
           <h1${titleSize(a.name)}>${esc(a.name)}</h1>
           ${a.artistId ? `<a class="detail-artist" href="#/artist/${esc(a.artistId)}">${esc(a.artist)}</a>` : `<div class="detail-artist">${esc(a.artist || '')}</div>`}
-          <div class="detail-meta">${esc(meta)}</div>
+          <div class="detail-meta">${albumMeta(a, songs)}</div>
           ${typeof Rating !== 'undefined' ? `<div class="album-rate"><span class="label">Your rating</span>${Rating.stars(a.userRating || 0, `data-kind="album" data-id="${esc(a.id)}"`)}</div>` : ''}
         </div>
       </header>
@@ -1695,40 +1692,6 @@ View.album = async (main, params, id) => {
     }).catch(() => {});
   }
 };
-
-// Credits, the way the back of a sleeve prints them. Only what the files actually say.
-function creditsHtml(a, songs) {
-  const out = [];
-  const date = (d) => d && d.year ? new Date(d.year, (d.month || 1) - 1, d.day || 1)
-    .toLocaleDateString(undefined, d.day ? { day: 'numeric', month: 'long', year: 'numeric' } : d.month ? { month: 'long', year: 'numeric' } : { year: 'numeric' }) : '';
-  const rel = date(a.releaseDate), orig = date(a.originalReleaseDate);
-  if (rel) out.push(['Released', rel]);
-  if (orig && a.originalReleaseDate.year !== a.releaseDate?.year) out.push(['First released', orig]);
-  const labels = (a.recordLabels || []).map((l) => l.name).filter(Boolean);
-  if (labels.length) out.push([labels.length > 1 ? 'Labels' : 'Label', labels.join(', ')]);
-  const genres = (a.genres || []).map((g) => g.name).filter(Boolean);
-  if (genres.length > 1) out.push(['Genres', genres.join(', ')]);
-  const names = {
-    composer: 'Composer', lyricist: 'Lyrics', arranger: 'Arranger', conductor: 'Conductor', producer: 'Producer',
-    engineer: 'Engineer', mixer: 'Mixed by', remixer: 'Remixer', director: 'Director', djmixer: 'DJ mix',
-  };
-  const roles = new Map();
-  const add = (label, name) => { if (!name) return; if (!roles.has(label)) roles.set(label, new Set()); roles.get(label).add(name); };
-  for (const s of songs) {
-    if (s.contributors?.length) {
-      for (const c of s.contributors) {
-        const r = String(c.role || '').toLowerCase();
-        if (r === 'performer') add(c.subRole ? c.subRole.charAt(0).toUpperCase() + c.subRole.slice(1) : 'Performer', c.artist?.name);
-        else if (names[r]) add(names[r], c.artist?.name);
-      }
-    } else if (s.displayComposer) add('Composer', s.displayComposer);
-  }
-  for (const [label, set] of [...roles].slice(0, 12)) {
-    const list = [...set];
-    out.push([list.length > 1 && /er$/.test(label) ? label + 's' : label, list.length > 5 ? `${list.slice(0, 4).join(', ')} and ${list.length - 4} more` : list.join(', ')]);
-  }
-  return out.length ? `<dl class="credits">${out.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>` : '';
-}
 
 View.artists = async (main) => {
   main.innerHTML = `<h1 class="page-title">Artists</h1><div id="artist-grid">${skeletonShelf()}</div>`;
@@ -2041,8 +2004,11 @@ const UI = {
     const y = this.backTo, m = $('#main'), t0 = Date.now(), h = location.hash;
     this.backTo = 0;
     if (!y) return;
+    let own = false;   // the listener took over: from the first touch or turn of the wheel the page is theirs
+    const mine = () => { own = true; };
+    for (const ev of ['touchstart', 'wheel', 'pointerdown', 'keydown']) m.addEventListener(ev, mine, { once: true, passive: true });
     const step = () => {
-      if (location.hash !== h) return;
+      if (own || location.hash !== h) return;
       m.style.scrollBehavior = 'auto'; m.scrollTop = y; m.style.scrollBehavior = '';
       if (Math.abs(m.scrollTop - y) > 4 && Date.now() - t0 < 3000) setTimeout(step, 100);
     };
