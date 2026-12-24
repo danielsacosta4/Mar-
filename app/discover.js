@@ -14,10 +14,12 @@ const norm = (s) => String(s || '')
   .replace(/^the /, '')
   .trim();
 // "A & B", "A feat. B", "A, B" -> ["a", "b"], and with the whole: ["a and b", "a", "b"]
-const eachArtist = (s) => String(s || '').split(/\s*(?:,|&|\bx\b|\/|;|\bfeaturing\b|\bfeat\b\.?|\bft\b\.?|\bwith\b|\band\b)\s*/i).map(norm).filter(Boolean);
+// (Navidrome writes a song's several artist tags as "A • B", and tells ListenBrainz the same.)
+const eachArtist = (s) => String(s || '').split(/\s*(?:,|&|•|\bx\b|\/|;|\bfeaturing\b|\bfeat\b\.?|\bft\b\.?|\bwith\b|\band\b)\s*/i).map(norm).filter(Boolean);
 const artistParts = (s) => [...new Set([norm(s), ...eachArtist(s)])];
-// norm() drops "(Live)", "(Acoustic)"… from a title; this says which it was, so "Alive (Live)" isn't taken for "Alive".
-const version = (s) => (String(s || '').match(/[([][^)\]]*[)\]]|\s-\s.*$/g) || []).join(' ').toLowerCase().match(/\b(live|ao vivo|acoustic|demos?|instrumentals?|remix(?:es|ed)?)\b/)?.[1] || '';
+// norm() drops "(Live)", "(Acoustic)", "(Taylor's Version)"… from a title; this says which it was, so "Alive (Live)" isn't
+// taken for "Alive".
+const version = (s) => (String(s || '').match(/[([][^)\]]*[)\]]|\s-\s.*$/g) || []).join(' ').toLowerCase().match(/\b(live|ao vivo|acoustic|demos?|instrumentals?|remix(?:es|ed)?|[\p{L}\p{N}]+['’]s version)\b/u)?.[1] || '';
 const sameArtist = (a, b) => {
   const A = artistParts(a), B = artistParts(b);
   return A.some((x) => B.includes(x));

@@ -1,6 +1,13 @@
 "use strict";
 var _a, _b;
 window.MARE_VERSION = "1.11.0";
+try {
+  if (window.MARE_V && window.MARE_V !== window.MARE_VERSION && sessionStorage.getItem("mare.mix") !== window.MARE_VERSION) {
+    sessionStorage.setItem("mare.mix", window.MARE_VERSION);
+    location.reload();
+  }
+} catch {
+}
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const esc = (s) => String(s != null ? s : "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -666,8 +673,24 @@ function trackRows(songs, { art = false, album = true, numbers = "track", discs 
   return '<div class="tracks'.concat(art ? " with-art" : "").concat(art && !album ? " no-album" : "", '">').concat(html, "</div>");
 }
 const accented = (t) => /[\u0300-\u036f]/.test(String(t || "").normalize("NFD"));
+const titles = /* @__PURE__ */ new Set();
+let titleWidth = window.innerWidth, titleTimer = 0;
+window.addEventListener("resize", () => {
+  clearTimeout(titleTimer);
+  titleTimer = setTimeout(() => {
+    if (window.innerWidth !== titleWidth) {
+      titleWidth = window.innerWidth;
+      [...titles].forEach((el) => fitTitle(el));
+    }
+  }, 120);
+});
 function fitTitle(el) {
   if (!el) return;
+  titles.forEach((x) => {
+    if (!x.isConnected) titles.delete(x);
+  });
+  if (!el.isConnected) return;
+  titles.add(el);
   const fit = () => {
     el.style.fontSize = "";
     const size = parseFloat(getComputedStyle(el).fontSize), room = el.clientWidth;
@@ -675,7 +698,7 @@ function fitTitle(el) {
     Object.assign(el.style, free);
     const word = el.getBoundingClientRect().width;
     for (const k in free) el.style[k] = "";
-    if (word > room) el.style.fontSize = Math.max(34, Math.floor(size * room / word) - 1) + "px";
+    if (word > room) el.style.fontSize = Math.max(28, Math.floor(size * room / word) - 1) + "px";
   };
   fit();
   if (document.fonts && document.fonts.status !== "loaded") document.fonts.ready.then(() => el.isConnected && fit());
@@ -2012,10 +2035,10 @@ View.albums = async (main, params) => {
   const byLetter = sort === "alphabeticalByName" ? (a) => a.name : sort === "alphabeticalByArtist" ? (a) => a.artist : null;
   let letter = null;
   let offset = 0;
-  const size = 60;
+  const size = 60, route = UI.route;
   const more = async () => {
     const list = await albums(sort, size, offset);
-    if (UI.route.name !== "albums") return;
+    if (UI.route !== route) return;
     $("#album-grid").insertAdjacentHTML("beforeend", list.map((a) => {
       const l = byLetter && firstLetter(byLetter(a));
       const head = l && l !== letter ? '<h2 class="az-head">'.concat(esc(letter = l), "</h2>") : "";
@@ -2124,11 +2147,11 @@ function discCard(a) {
 View.songs = async (main) => {
   main.innerHTML = '<div class="page-head"><h1 class="page-title">Songs</h1>\n    <button class="btn btn-primary" data-act="mix-library">'.concat(icon("shuffle"), 'Shuffle all</button></div>\n    <div id="song-list"></div><div class="load-more"><button class="btn" id="more" hidden>Load more</button></div>');
   let offset = 0, listId = null;
-  const size = View.songs.size || 100;
+  const size = View.songs.size || 100, route = UI.route;
   const more = async () => {
     var _a2, _b2;
     const r = await API.call("search3", { query: "", songCount: size, songOffset: offset, albumCount: 0, artistCount: 0 });
-    if (UI.route.name !== "songs") return;
+    if (UI.route !== route) return;
     const songs = ((_a2 = r.searchResult3) == null ? void 0 : _a2.song) || [];
     $("#song-list").insertAdjacentHTML("beforeend", trackRows(songs, { art: true, numbers: "index", into: listId }));
     listId = ((_b2 = $("#song-list .tracks:last-child .track")) == null ? void 0 : _b2.dataset.list) || listId;
@@ -2141,9 +2164,10 @@ View.songs = async (main) => {
 };
 View.playlists = async (main) => {
   var _a2;
+  const route = UI.route;
   main.innerHTML = '<h1 class="page-title">Playlists</h1><div id="pl"></div>';
   const r = await API.call("getPlaylists", {}, { cache: MIN });
-  if (UI.route.name !== "playlists") return;
+  if (UI.route !== route) return;
   const list = ((_a2 = r.playlists) == null ? void 0 : _a2.playlist) || [];
   $("#pl").outerHTML = list.length ? grid(list, playlistCard) : '<div class="empty"><h3>No playlists yet</h3><p>Playlists you make in Navidrome show up here.</p></div>';
 };
@@ -2255,7 +2279,7 @@ async function searchResults(q) {
     so[0] && { kind: "song", v: so[0], r: rank(so[0].title) }
   ].filter(Boolean).sort((a, b) => a.r - b.r)[0];
   const t = top.v;
-  const topHtml = '<a class="top-result" href="'.concat(top.kind === "artist" ? "#/artist/" + esc(t.id) : top.kind === "album" ? "#/album/" + esc(t.id) : "#/album/" + esc(t.albumId), '">\n      <div class="art').concat(top.kind === "artist" ? '" style="border-radius:50%' : "", '">').concat(artImg(t.coverArt, 200), "</div>\n      <div><h3>").concat(esc(t.name || t.title), "</h3><p>").concat(top.kind === "artist" ? "Artist" : top.kind === "album" ? "Album \xB7 " + esc(t.artist) : "Song \xB7 " + esc(t.artist), "</p></div>\n    </a>");
+  const topHtml = '<a class="top-result" href="'.concat(top.kind === "artist" ? "#/artist/" + esc(t.id) : top.kind === "album" ? "#/album/" + esc(t.id) : "#/album/" + esc(t.albumId), '">\n      <div class="art').concat(top.kind === "artist" ? '" style="border-radius:50%' : "", '">').concat(t.coverArt || top.kind !== "artist" ? artImg(t.coverArt, 200) : '<div class="art-fallback">'.concat(icon("artist"), "</div>"), "</div>\n      <div><h3>").concat(esc(t.name || t.title), "</h3><p>").concat(top.kind === "artist" ? "Artist" : top.kind === "album" ? "Album \xB7 " + esc(t.artist) : "Song \xB7 " + esc(t.artist), "</p></div>\n    </a>");
   box.innerHTML = '<div class="search-split">\n      '.concat(section("Top Result", topHtml), "\n      ").concat(so.length ? section("Songs", trackRows(so.slice(0, 6), { art: true, album: false, numbers: "index" })) : "<div></div>", "\n    </div>\n    ").concat(ar.length ? section("Artists", shelf(ar, artistCard)) : "", "\n    ").concat(al.length ? section("Albums", shelf(al)) : "", "\n    ").concat(so.length > 6 ? section("More Songs", trackRows(so.slice(6), { art: true, numbers: "index" })) : "");
   markPlaying();
 }
@@ -2356,7 +2380,8 @@ const UI = {
   restoreScroll() {
     const to = this.backTo, m = $("#main"), t0 = Date.now(), h = location.hash;
     this.backTo = null;
-    if (!to || !to.top) return;
+    const keys = this.byKey;
+    if (!to || !to.top && !keys) return;
     let calm = 0, own = false;
     const mine = () => {
       own = true;
@@ -2365,7 +2390,7 @@ const UI = {
     const step = () => {
       if (own || location.hash !== h) return;
       const link = to.href ? this.links(to.href)[to.nth] : null;
-      let y = link ? m.scrollTop + link.getBoundingClientRect().top - to.y : to.top;
+      let y = link && to.top ? m.scrollTop + link.getBoundingClientRect().top - to.y : to.top;
       if (Math.abs(y - to.top) > Math.max(m.clientHeight, to.top * 0.15)) y = to.top;
       const off = y - m.scrollTop;
       if (Math.abs(off) > 1) {
@@ -2374,6 +2399,7 @@ const UI = {
         m.style.scrollBehavior = "";
       }
       calm = Math.abs(off) > 1 ? 0 : calm + 1;
+      if (keys && link && calm === 1 && (!document.activeElement || document.activeElement === document.body || document.activeElement === m)) link.focus({ preventScroll: true });
       if (calm < 8 && Date.now() - t0 < 3e3) setTimeout(step, calm ? 80 : 30);
     };
     step();

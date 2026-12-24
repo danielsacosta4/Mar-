@@ -497,6 +497,22 @@ h3 {
 }
 .page-head .detail-actions {
   margin-bottom: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+.page-head .detail-actions .btn {
+  max-width: 100%;
+  height: auto;
+  min-height: 40px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+  white-space: normal;
+  text-align: left;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.page-head .detail-actions .btn svg {
+  flex: none;
 }
 .select {
   height: 38px;
@@ -1736,6 +1752,12 @@ h3 {
 .top-result .art {
   width: 104px;
   flex: none;
+}
+.top-result .art-fallback {
+  color: var(--bg);
+  opacity: .6;
+  border: 1px solid currentColor;
+  border-radius: inherit;
 }
 .top-result h3 {
   margin: 0;

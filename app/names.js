@@ -174,7 +174,9 @@ const Names = {
   card(x) {
     const roles = x.roles.length > 4 ? `${Names.join(x.roles.slice(0, 3))} and ${x.roles.length - 3} more` : Names.join(x.roles);
     return `<a class="card" href="#/album/${esc(x.id)}">
-      <div class="art">${artImg(x.coverArt, 300)}</div>
+      <div class="art">${artImg(x.coverArt, 300)}
+        <button class="art-play" data-act="play-album" data-id="${esc(x.id)}" aria-label="Play ${esc(x.name)}">${icon('play')}</button>
+      </div>
       ${x.year ? `<div class="card-year">${x.year}</div>` : ''}
       <div class="card-title">${esc(x.name)}</div>
       <div class="card-sub">${esc(x.artist)}</div>
@@ -194,15 +196,18 @@ const Names = {
     // The name stands at once, and stays where it is when the rest has been found.
     const head = (roles, list) => `<header class="profile${pic ? '' : ' no-photo'}">
         <div class="profile-text">
-          <div class="detail-kicker">${esc(this.join(roles.slice(0, 3)) || 'Artist')}${list.length ? ` · ${plural(list.length, 'album')}` : ''}</div>
+          <div class="detail-kicker">${roles ? esc(this.join(roles.slice(0, 3)) || 'Artist') : '&nbsp;'}${list.length ? ` · ${plural(list.length, 'album')}` : ''}</div>
           <h1${titleSize(a.name)}>${esc(a.name)}</h1>
           ${list.length ? `<div class="profile-acts"><button class="hero-play" data-act="play-artist" data-id="${esc(a.id)}" aria-label="Play the songs ${esc(a.name)} is credited on, shuffled">${icon('play')}Play</button></div>` : ''}
         </div>
         ${pic ? `<div class="profile-photo"><img src="${esc(pic)}" alt=""></div>` : ''}
       </header>`;
-    main.innerHTML = head([], []);
+    main.innerHTML = `${head(null, [])}<p class="section-note names-none" id="names-wait" role="status"></p>`;
     fitTitle($('.profile h1', main));
-    const songs = await this.songs(a.id, a.name);
+    // (said only when it takes a moment, or it would flash)
+    const wait = setTimeout(() => { const el = $('#names-wait'); if (el && UI.route === route) el.textContent = 'Looking for the albums that name them…'; }, 500);
+    let songs;
+    try { songs = await this.songs(a.id, a.name); } finally { clearTimeout(wait); }
     if (UI.route !== route) return;
     const { list, roles } = this.credits(songs, a.id);
     main.innerHTML = `${head(roles, list)}
@@ -217,7 +222,12 @@ const Names = {
   // shown only if its place is still further down than the screen.
   async also(main, a) {
     const next = $('#artist-disco', main) || $('#artist-similar', main);
-    if (!next || !this.words(a.name)) return;
+    if (!next) return;
+    if (!this.words(a.name)) {
+      // Known to be on other albums (the library's list says two or more), but there is no way to ask which.
+      if (Catalog.person(a.id) && a.album.length < 2) next.insertAdjacentHTML('beforebegin', '<p class="section-note names-none">Other albums name them too, but Navidrome can\'t search the credits for a name in this writing, so they can\'t be listed here.</p>');
+      return;
+    }
     const box = document.createElement('div');
     box.id = 'artist-credits'; box.className = 'waiting';
     next.before(box);

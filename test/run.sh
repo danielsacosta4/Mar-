@@ -12,7 +12,7 @@ MOCKED="test_round14 test_round15 test_mobile test_round18_studio test_round8 te
 MOCKED=${SUITES:-$MOCKED}
 # The long ones run in parts, side by side (number of the round : its cases).
 MOCKED=${MOCKED/test_round19/19:1,6 19:2,7 19:3,8 19:4,5 19:9,10,11}
-MOCKED=${MOCKED/test_round20/20:1,2 20:3,9 20:4,6 20:5,8 20:7,10}
+MOCKED=${MOCKED/test_round20/20:1,2 20:3,9 20:4,6 20:5,8 20:7,10 20:11}
 
 # What a finished log says: every line that reports a problem, except the known ones: test_round15 a, d and f (music coming
 # back by itself after a call while the iPhone is still locked, or without Maré ever being hidden; see 1.9.1).

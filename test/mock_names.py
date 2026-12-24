@@ -207,7 +207,7 @@ def answer(m, q, albums):
 # [artist as listened, album, plays]
 PLAYS = [('Rosa Teles', 'Casa de Vidro', 9), ('Rosa Teles feat. Ana Couto', 'Casa de Vidro', 8), ('Rosa Teles & Duarte Reis', 'Casa de Vidro', 7), ('Os Vidreiros', 'Casa de Vidro', 11),
          ('Estúdio 1', 'Drift 001', 20), ('Nobody Here', 'Not In The Library', 15)] \
-    + [(f'Rosa Teles feat. Guest {i}', 'Noites Frias', 3) for i in range(1, 15)] + [(f'Somebody {i}', f'Elsewhere {i}', 4) for i in range(1, 71)]
+    + [(f"Rosa Teles {'•' if i % 2 else 'feat.'} Guest {i}", 'Noites Frias', 3) for i in range(1, 15)] + [(f'Somebody {i}', f'Elsewhere {i}', 4) for i in range(1, 71)]
 
 
 def listens(at):

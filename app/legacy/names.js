@@ -192,7 +192,7 @@ const Names = {
   // Year, title, artist, and what they did there; the number of songs only when it isn't the whole album.
   card(x) {
     const roles = x.roles.length > 4 ? "".concat(Names.join(x.roles.slice(0, 3)), " and ").concat(x.roles.length - 3, " more") : Names.join(x.roles);
-    return '<a class="card" href="#/album/'.concat(esc(x.id), '">\n      <div class="art">').concat(artImg(x.coverArt, 300), "</div>\n      ").concat(x.year ? '<div class="card-year">'.concat(x.year, "</div>") : "", '\n      <div class="card-title">').concat(esc(x.name), '</div>\n      <div class="card-sub">').concat(esc(x.artist), '</div>\n      <div class="card-role"><span>').concat(esc(roles), "</span>").concat(x.songs ? ' <span class="n">'.concat(plural(x.songs, "song"), "</span>") : "", "</div>\n    </a>");
+    return '<a class="card" href="#/album/'.concat(esc(x.id), '">\n      <div class="art">').concat(artImg(x.coverArt, 300), '\n        <button class="art-play" data-act="play-album" data-id="').concat(esc(x.id), '" aria-label="Play ').concat(esc(x.name), '">').concat(icon("play"), "</button>\n      </div>\n      ").concat(x.year ? '<div class="card-year">'.concat(x.year, "</div>") : "", '\n      <div class="card-title">').concat(esc(x.name), '</div>\n      <div class="card-sub">').concat(esc(x.artist), '</div>\n      <div class="card-role"><span>').concat(esc(roles), "</span>").concat(x.songs ? ' <span class="n">'.concat(plural(x.songs, "song"), "</span>") : "", "</div>\n    </a>");
   },
   grid(id, list) {
     const all = list.length <= CARDS || this.open.has("person:" + id);
@@ -202,10 +202,19 @@ const Names = {
   // Somebody who is only ever credited: their own page, drawn when the search has answered.
   async person(main, a, route) {
     const pic = a.artistImageUrl || (a.coverArt ? API.cover(a.coverArt, 1200) : "");
-    const head = (roles2, list2) => '<header class="profile'.concat(pic ? "" : " no-photo", '">\n        <div class="profile-text">\n          <div class="detail-kicker">').concat(esc(this.join(roles2.slice(0, 3)) || "Artist")).concat(list2.length ? " \xB7 ".concat(plural(list2.length, "album")) : "", "</div>\n          <h1").concat(titleSize(a.name), ">").concat(esc(a.name), "</h1>\n          ").concat(list2.length ? '<div class="profile-acts"><button class="hero-play" data-act="play-artist" data-id="'.concat(esc(a.id), '" aria-label="Play the songs ').concat(esc(a.name), ' is credited on, shuffled">').concat(icon("play"), "Play</button></div>") : "", "\n        </div>\n        ").concat(pic ? '<div class="profile-photo"><img src="'.concat(esc(pic), '" alt=""></div>') : "", "\n      </header>");
-    main.innerHTML = head([], []);
+    const head = (roles2, list2) => '<header class="profile'.concat(pic ? "" : " no-photo", '">\n        <div class="profile-text">\n          <div class="detail-kicker">').concat(roles2 ? esc(this.join(roles2.slice(0, 3)) || "Artist") : "&nbsp;").concat(list2.length ? " \xB7 ".concat(plural(list2.length, "album")) : "", "</div>\n          <h1").concat(titleSize(a.name), ">").concat(esc(a.name), "</h1>\n          ").concat(list2.length ? '<div class="profile-acts"><button class="hero-play" data-act="play-artist" data-id="'.concat(esc(a.id), '" aria-label="Play the songs ').concat(esc(a.name), ' is credited on, shuffled">').concat(icon("play"), "Play</button></div>") : "", "\n        </div>\n        ").concat(pic ? '<div class="profile-photo"><img src="'.concat(esc(pic), '" alt=""></div>') : "", "\n      </header>");
+    main.innerHTML = "".concat(head(null, []), '<p class="section-note names-none" id="names-wait" role="status"></p>');
     fitTitle($(".profile h1", main));
-    const songs = await this.songs(a.id, a.name);
+    const wait = setTimeout(() => {
+      const el = $("#names-wait");
+      if (el && UI.route === route) el.textContent = "Looking for the albums that name them\u2026";
+    }, 500);
+    let songs;
+    try {
+      songs = await this.songs(a.id, a.name);
+    } finally {
+      clearTimeout(wait);
+    }
     if (UI.route !== route) return;
     const { list, roles } = this.credits(songs, a.id);
     main.innerHTML = "".concat(head(roles, list), "\n      ").concat(list.length ? section("Credited On", this.grid(a.id, list)) : '<p class="section-note names-none">'.concat(this.words(a.name) ? "Nothing in your library names them any more." : "Navidrome can't search the credits for a name in this writing, so the albums that carry it can't be listed here.", "</p>"));
@@ -217,7 +226,11 @@ const Names = {
   // shown only if its place is still further down than the screen.
   async also(main, a) {
     const next = $("#artist-disco", main) || $("#artist-similar", main);
-    if (!next || !this.words(a.name)) return;
+    if (!next) return;
+    if (!this.words(a.name)) {
+      if (Catalog.person(a.id) && a.album.length < 2) next.insertAdjacentHTML("beforebegin", "<p class=\"section-note names-none\">Other albums name them too, but Navidrome can't search the credits for a name in this writing, so they can't be listed here.</p>");
+      return;
+    }
     const box = document.createElement("div");
     box.id = "artist-credits";
     box.className = "waiting";

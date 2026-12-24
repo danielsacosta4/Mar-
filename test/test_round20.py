@@ -10,14 +10,15 @@
 #  8  genre and decade pages show every album
 #  9  Your Year: an album with guests counts all its plays
 # 10  the older-style copy (iPhone 6)
+# 11  what the last reviewers found: "A • B", ListenBrainz away, pages opened twice, Back with the keyboard, a turned iPad
 import asyncio, sys, os, json, time, re
 from urllib.request import urlopen
-from urllib.parse import unquote, urlparse, parse_qs
+from urllib.parse import quote, unquote, urlparse, parse_qs
 from playwright.async_api import async_playwright
 from browser import launch, phone, tap, NAME
 SP=sys.argv[1] if len(sys.argv)>1 else 'test-output'; os.makedirs(SP, exist_ok=True); B=os.environ.get('MARE_URL','http://127.0.0.1:%s/'%os.environ.get('MARE_MOCK_PORT','8765'))
 get=lambda path: json.loads(urlopen(B+path).read())
-ONLY=[x for x in os.environ.get('CASES','1,2,3,4,5,6,7,8,9,10').split(',') if x]
+ONLY=[x for x in os.environ.get('CASES','1,2,3,4,5,6,7,8,9,10,11').split(',') if x]
 problems=[]
 def say(ok, text, extra=''):
     print(('ok      ' if ok else 'PROBLEM ')+text+(f'  [{str(extra)[:400]}]' if extra!='' else ''))
@@ -201,7 +202,7 @@ HEAD="T.vis(document.querySelector('#main h1')?.previousElementSibling)"   # the
 async def c4(p, br):
     ctx,pg=await signin(br); h=await Hold(credit_search).on(pg); n=len(pg.asked)
     await go(pg, '#/artist/p-vilar'); await pg.wait_for_timeout(900); t=await pg.evaluate("T.vis(document.querySelector('#main'))")
-    say(h.n==1 and 'albums' not in t and 'Tomás Vilar' in t and 'Play' not in t and 'Radio' not in t, 'somebody who is only credited: the name at once, the rest when the search has answered', [h.n,t])
+    t=t.replace('Looking for the albums that name them…',''); say(h.n==1 and 'albums' not in t and 'Tomás Vilar' in t and 'Play' not in t and 'Radio' not in t, 'somebody who is only credited: the name at once, the rest when the search has answered', [h.n,t])
     h.release(); ok=await until(pg, "!!T.sec('Credited On')"); c=await cards_of(pg,'Credited On') or []
     say(ok and ids(c)==['n5','n1','n6','n9','n10'], '"Credited On": every album once, newest first, nothing that only has the name in a title', ids(c))
     say(low(await pg.evaluate(HEAD))=='producer, composer · 5 albums' and await pg.evaluate("T.vis(document.querySelector('#main h1'))")=='Tomás Vilar', 'the line above the name', await pg.evaluate(HEAD))
@@ -366,6 +367,46 @@ async def c10(p, br):
     for hash,sel,want in (('#/artist/p-vilar',"!!T.sec('Credited On')",5),('#/label/Discos%20do%20Cais','#main .card',6),('#/from/1994','#main .card',2),('#/decade/1980','#main .card',304),('#/genre/Folk','#main .card',3)):
         ok=await go(pg, hash, sel); wide[hash]=await pg.evaluate(SIDE); k=await whole(pg); r=await pg.evaluate("document.querySelectorAll('#main .card').length"); ok=ok and k<=180; say(ok and r==want, f'{unquote(hash)}', f'{r} albums'); await shot(pg, f"{SP}/r20-legacy-{re.sub('[^a-z0-9]+','-',hash[2:].lower())}.png")
     say(all(x<=0 for x in wide.values()), 'nothing scrolls sideways', wide); await ctx.close()
+
+# What the last three reviewers proved
+async def c11(p, br):
+    ctx,pg=await signin(br, lb=True); M="async([e,w])=>(await matchAlbums(e.map(([a,b,n])=>[a+'\\u0001'+b,n]),w)).map(x=>[x.album.name+' / '+x.album.artist,x.plays])"
+    r=await pg.evaluate("['Rosa Teles • Ana Couto','AC/DC • Ana'].map(eachArtist)"); say(r[0]==['rosa teles','ana couto'], "Navidrome's own way of writing several artists", r)
+    r=await pg.evaluate("[['Taylor\\u00011989',30],['Taylor\\u00011989 (Taylor’s Version)',20],['Taylor\\u0001Red',5],['Taylor\\u0001Red (Deluxe Version)',4]]"); r=await pg.evaluate("e=>addUpAlbums(e).map(x=>x.plays)", r); say(r==[30,20,9], 'recorded again is another album; a deluxe version is not', r)
+    # a library with an album by two people, and two albums called Greatest Hits
+    await pg.evaluate("""()=>{ window.__m=Match.album; const lib=[['x1','Night','Plant & Krauss'],['x2','Greatest Hits','Queen'],['x3','Greatest Hits','David Bowie'],['x4','Duets','Ana & Bento']].map(([id,name,artist])=>({id,name,artist}));
+      Match.album=async(name,artist)=>lib.find(a=>norm(a.name)===norm(name)&&sameArtist(a.artist,artist))||null }""")
+    r=await pg.evaluate(M, [[['Plant feat. Ana','Night',30],['Plant & Krauss','Night',4]],12]); say(r==[['Night / Plant & Krauss',34]], 'a guest on a song of an album by two people', r)
+    r=await pg.evaluate(M, [[['Queen & David Bowie','Greatest Hits',14],['Queen','Greatest Hits',12],['David Bowie','Greatest Hits',11]],12]); say(r==[['Greatest Hits / Queen',26],['Greatest Hits / David Bowie',11]], 'two albums of one name, with a song by both: both stay', r)
+    r=await pg.evaluate(M, [[['Ana & Carla','Duets',30],['Ana & Bento','Duets',4]],12]); say(r==[['Duets / Ana & Bento',4]], 'duets with somebody else are not this album', r)
+    await pg.evaluate("()=>{ Match.album=window.__m }")
+    # A finished year stored by 1.10.1, and ListenBrainz away
+    await go(pg, '#/year/2025'); await until(pg, "!!T.sec('Your Top Albums')", 20000); await go(pg, '#/library')
+    await pg.evaluate("()=>{ const s=store.get('hist.2025'); s.v=1; delete s.albumN; store.set('hist.2025', s) }")
+    await pg.route('**/lb/**', lambda r: r.abort()); await go(pg, '#/year/2025', '#year-body .feature-quote'); r=await pg.evaluate("[T.vis(document.querySelector('#main')).includes('Couldn\\'t'), store.get('hist.2025').v, !!T.sec('Your Top Songs'), T.vis(document.querySelector('#main')).includes('undefined')]")
+    say(r==[False,1,True,False], 'ListenBrainz away: the year kept on the device still opens, and is read again another time', r); await pg.unroute('**/lb/**'); await ctx.close()
+    # Left before the first answer and opened again; the order changed meanwhile
+    ctx,pg=await signin(br)
+    async def slow(route): await asyncio.sleep(.7); await route.continue_()
+    for hash,want in (('#/albums',60),('#/songs',100),('#/playlists',None)):
+        await go(pg, '#/library'); await pg.evaluate("API.bust()"); await pg.route('**/rest/**', slow)
+        await pg.evaluate("h=>{location.hash=h}", hash); await pg.wait_for_timeout(150); await pg.evaluate("history.back()"); await pg.wait_for_timeout(100); await pg.evaluate("history.forward()"); await pg.wait_for_timeout(2300); await pg.unroute('**/rest/**', slow); await pg.wait_for_timeout(900)
+        r=await pg.evaluate("()=>{ const l=[...document.querySelectorAll(location.hash==='#/songs'?'#main .track':'#main .card')].map((x,i)=>x.getAttribute('href')||x.dataset.list+' '+x.dataset.i); return [l.length, l.length-new Set(l).size, T.vis(document.querySelector('#main')).includes('Couldn')] }"); say(r[0]>0 and r[0]==(want or r[0]) and r[1]==0 and not r[2], f'{hash} left and opened again at once: nothing twice, no error', r)
+    await go(pg, '#/library'); await pg.evaluate("API.bust()"); await pg.route('**/rest/getAlbumList2*', slow); await go(pg, '#/albums?sort=alphabeticalByName'); await pg.wait_for_timeout(150); await pg.evaluate("()=>{location.hash='#/albums?sort=alphabeticalByArtist'}"); await pg.wait_for_timeout(2500); await pg.unroute('**/rest/getAlbumList2*', slow)
+    r=await pg.evaluate("[...document.querySelectorAll('#main .az-head')].map(x=>x.textContent)"); say(len(r)>1 and r==sorted(set(r)), 'another order chosen while the first list was still coming: one list', r)
+    # Waiting for a person's albums says so; the cards can be played
+    await pg.evaluate("API.bust()"); await pg.route('**/rest/search3*', slow); await pg.evaluate("()=>{location.hash='#/artist/p-vilar'}"); await pg.wait_for_timeout(350); a=await pg.evaluate("[document.querySelector('.detail-kicker')?.textContent.trim(), document.querySelector('#names-wait')?.textContent]"); ok=await until(pg, "/Looking for/.test(document.querySelector('#names-wait')?.textContent||'')", 3000); await until(pg, "!!T.sec('Credited On')", 8000); await pg.unroute('**/rest/search3*', slow)
+    r=await pg.evaluate("[!!document.querySelector('#names-wait'), document.querySelectorAll('#main .card').length, document.querySelectorAll('#main .card .art-play').length]"); say(ok and a[0]=='' and r==[False,5,5], 'waiting for the credits: it says so, then five albums that can be played', [a,ok,r])
+    # Back with the keyboard
+    await go(pg, '#/label/Discos%20do%20Cais', '#main .card'); h=await pg.evaluate("()=>{ const a=document.querySelectorAll('#main .card')[2]; UI.byKey=true; a.focus(); return a.getAttribute('href') }"); await pg.keyboard.press('Enter'); await pg.wait_for_selector('.track'); await pg.wait_for_timeout(500); await pg.evaluate("history.back()"); await pg.wait_for_selector('#main .card'); await pg.wait_for_timeout(900)
+    r=await pg.evaluate("document.activeElement&&document.activeElement.getAttribute('href')"); say(r==h, 'Back with the keyboard: on the album that was opened', [h,r]); await ctx.close()
+    # Titles: a turned iPad, long words, a genre's button
+    ctx,pg=await signin(br, viewport={'width':1133,'height':744}); FIT="(sel)=>{ const e=document.querySelector(sel), s=parseFloat(getComputedStyle(e).fontSize), r=document.createRange(); r.selectNodeContents(e); const w=e.textContent.split(/\\s+/).length; return {size:Math.round(s), lines:Math.round(e.getBoundingClientRect().height/(parseFloat(getComputedStyle(e).lineHeight)||s)), words:w} }"
+    await go(pg, '#/album/n12', '.track'); await pg.wait_for_timeout(500); a=await pg.evaluate(FIT, '.sleeve-front h1'); await pg.set_viewport_size({'width':744,'height':1133}); await pg.wait_for_timeout(500); b=await pg.evaluate(FIT, '.sleeve-front h1'); await pg.set_viewport_size({'width':1133,'height':744}); await pg.wait_for_timeout(500); c=await pg.evaluate(FIT, '.sleeve-front h1')
+    say(b['size']<a['size'] and b['lines']<=2 and c==a, 'the window turned and turned back: the title fits each time', [a,b,c]); await ctx.close()
+    ctx,pg=await signin(br, **phone(p, 360, 780)); await go(pg, '#/genre/'+quote('Electroacoustic/Avantgarde',safe=''), '#main h1'); await pg.wait_for_timeout(600); r=await pg.evaluate("()=>{ const b=document.querySelector('#main .detail-actions .btn').getBoundingClientRect(), m=document.querySelector('#main'); return [m.scrollWidth-m.clientWidth, Math.round(b.right), innerWidth, Math.round(b.height)] }"); say(r[0]<=0 and r[1]<=r[2]-15, 'a very long genre on a small phone: the button stays inside the page', r)
+    # A name that can't be searched, with one album of its own
+    await go(pg, '#/library'); ok=await pg.evaluate("Catalog.person('p-ryu')"); await go(pg, '#/artist/p-ryu', '#main .card'); await pg.wait_for_timeout(700); t=await pg.evaluate("T.vis(document.querySelector('#main'))"); say(ok and 'Other albums name them too' in t, 'a name Navidrome can\'t search says so on the artist\'s page', [ok, t[:80]]); await ctx.close()
 
 async def main():
     print(f'== {NAME}')

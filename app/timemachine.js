@@ -49,7 +49,7 @@ const Listens = {
     if (hit && (hit.v === 2 || (old && hit.v === 1)) && (!current || Date.now() - hit.t < 6 * HOUR)) return hit;
     const from = new Date(y, 0, 1).getTime() / 1000, to = Math.min(new Date(y + 1, 0, 1).getTime() / 1000, Math.floor(Date.now() / 1000) + 1);
     const s = { v: 2, t: Date.now(), year: y, current, plays: 0, durN: 0, durMs: 0, artists: {}, albums: {}, songs: {}, months: Array(12).fill(0), days: Array(7).fill(0), byDay: {} };
-    await this.each(from, to, (page) => {
+    const read = this.each(from, to, (page) => {
       for (const l of page) {
         const m = l.track_metadata || {}, info = m.additional_info || {};
         const artist = m.artist_name || '', d = new Date(l.listened_at * 1000);
@@ -66,6 +66,11 @@ const Listens = {
       }
       onProgress?.(s.plays);
     });
+    try { await read; } catch (e) {
+      // A finished year kept by an earlier version of Maré still serves while ListenBrainz doesn't answer.
+      if (hit && !current) return { albumN: addUpAlbums(topOf(hit.albums, 1e9)).length, ...hit };
+      throw e;
+    }
     // Keep it small: every artist (needed for "new artists"), the top albums and songs, the busiest day.
     const top = (o, n) => Object.fromEntries(Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, n));
     s.albumN = addUpAlbums(topOf(s.albums, 1e9)).length;
@@ -116,15 +121,23 @@ const topAlbums = (o, n) => Object.fromEntries(addUpAlbums(topOf(o, 1e9)).slice(
 
 // Albums (library matches) for a list of [artist·release, plays], most plays first. At most 40 are looked up.
 async function matchAlbums(entries, want) {
-  const out = [];
-  for (const x of addUpAlbums(entries).slice(0, 40)) {
+  const out = [], todo = addUpAlbums(entries).slice(0, 40);
+  while (todo.length) {
+    const x = todo.shift();
     let a = null, title;
     // (the other spellings ask Navidrome the same question, so they are answered from memory)
     for (const [k] of x.of) { const { artist, name } = splitKey(k); title = name; a = await Match.album(name, artist).catch(() => null); if (a) break; }
-    if (!a) continue;
-    // Now the album's own artists are known: "Duets" by A & C is not the "Duets" by A & B in the library.
+    if (!a || a.id === x.not) continue;
+    // Now the album's own artists are known: "Duets" by A & C is not the "Duets" by A & B in the library. A guest on a song
+    // changes nothing: "A feat. C" can be a song of the album by A & B.
     const own = eachArtist(a.artist), within = (p, q) => p.every((y) => q.includes(y));
-    const plays = x.of.reduce((t, [k, n]) => { const who = eachArtist(splitKey(k).artist); return t + (within(own, who) || within(who, own) ? n : 0); }, 0) || x.plays;
+    const fits = ([k]) => { const { artist } = splitKey(k); return within(own, eachArtist(artist)) || within(eachArtist(artist.split(/\s\(?(?:featuring|feat|ft|with)\b/i)[0]), own); };
+    const plays = x.of.filter(fits).reduce((t, [, n]) => t + n, 0) || x.plays;
+    // What was left out may be another artist's album of the same name ("Greatest Hits"): looked up on its own.
+    if (plays < x.plays) {
+      todo.push(...addUpAlbums(x.of.filter((e) => !fits(e))).map((y) => ({ ...y, not: a.id })));
+      todo.sort((p, q) => q.plays - p.plays);
+    }
     const had = out.find((o) => o.album.id === a.id);
     if (!had) out.push({ album: a, plays, version: version(title) }); else if (had.version === version(title)) had.plays += plays;
     if (out.length >= want) break;

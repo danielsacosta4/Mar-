@@ -1,10 +1,10 @@
 "use strict";
 const norm = (s) => String(s || "").normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s*[([].*?(remaster|live|version|edit|mix|mono|stereo|deluxe|feat|ft\.|with|bonus|demo|acoustic|instrumental).*?[)\]]/g, "").replace(/\s+-\s+.*(remaster|version|live|edit|mix|mono|stereo).*$/g, "").replace(/\s+(feat\.?|ft\.?|featuring)\s+.*$/g, "").replace(/&/g, " and ").replace(/[^\p{L}\p{N}]+/gu, " ").replace(/^the /, "").trim();
-const eachArtist = (s) => String(s || "").split(/\s*(?:,|&|\bx\b|\/|;|\bfeaturing\b|\bfeat\b\.?|\bft\b\.?|\bwith\b|\band\b)\s*/i).map(norm).filter(Boolean);
+const eachArtist = (s) => String(s || "").split(/\s*(?:,|&|•|\bx\b|\/|;|\bfeaturing\b|\bfeat\b\.?|\bft\b\.?|\bwith\b|\band\b)\s*/i).map(norm).filter(Boolean);
 const artistParts = (s) => [.../* @__PURE__ */ new Set([norm(s), ...eachArtist(s)])];
 const version = (s) => {
   var _a;
-  return ((_a = (String(s || "").match(/[([][^)\]]*[)\]]|\s-\s.*$/g) || []).join(" ").toLowerCase().match(/\b(live|ao vivo|acoustic|demos?|instrumentals?|remix(?:es|ed)?)\b/)) == null ? void 0 : _a[1]) || "";
+  return ((_a = (String(s || "").match(/[([][^)\]]*[)\]]|\s-\s.*$/g) || []).join(" ").toLowerCase().match(/\b(live|ao vivo|acoustic|demos?|instrumentals?|remix(?:es|ed)?|[\p{L}\p{N}]+['’]s version)\b/u)) == null ? void 0 : _a[1]) || "";
 };
 const sameArtist = (a, b) => {
   const A = artistParts(a), B = artistParts(b);

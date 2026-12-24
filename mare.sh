@@ -24,8 +24,9 @@ unset LANGUAGE
 MARE_VERSION="1.11.0"
 TAG="mare"
 # Where the app comes from: the repository as a tarball (override for testing).
-# To go back to an earlier release, set MARE_REF to that release's commit (listed with every release):
-#   MARE_REF=<commit> bash -c "$(curl -fsSL https://raw.githubusercontent.com/danielsacosta4/Mar-/main/mare.sh)"
+# To go back to an earlier release, use that release's commit (listed with every release) in both places: this script
+# writes the web server's settings, so they come back only with the script of that release.
+#   MARE_REF=<commit> bash -c "$(curl -fsSL https://raw.githubusercontent.com/danielsacosta4/Mar-/<commit>/mare.sh)"
 # Installing a chosen release also PINS it: the container then stops updating itself until this command is run plainly.
 MARE_PIN=${MARE_REF:-}
 MARE_REF=${MARE_REF:-refs/heads/main}
@@ -99,13 +100,13 @@ caddyfile() {   # caddyfile NAVIDROME_URL
 	# A restart waits for the song being streamed; one second is enough, the player picks it up again where it was.
 	grace_period 1s
 	# When Navidrome is down, Caddy notes every call it couldn't pass on, and the address of a Navidrome call carries its
-	# sign-in. The container's log gets the beginning of the address without the part after the "?", and none of the headers:
-	# no sign-in, and nobody can fill the log with long calls.
+	# sign-in. The container's log gets the beginning of the address without the part after the "?", and none of the headers.
 	log default {
 		format filter {
 			wrap json
 			fields {
-				request>uri regexp "^([^?]{0,100}).*$" "\$1"
+				request>uri regexp "(?s)^([^?#%]{0,100}).*$" "\$1"
+				request>host regexp "(?s)^(.{0,100}).*$" "\$1"
 				request>headers delete
 			}
 		}
@@ -593,18 +594,31 @@ apply_local() {
     mkdir -p "$root/var/lib/mare"; printf '%s\n' "$new" >"$root/var/lib/mare/failed"
     status "$was" failed "$1"; echo "mare-update: $1" >&2; exit 1
   }
+  noroom() {   # nothing was changed yet: the next hourly check tries again
+    rm -rf "$www/mare.new" "$cf.new" "$cf.old"
+    status "$was" failed "There was not enough room on the container's disk for version $new. Trying again in an hour." || true
+    echo "mare-update: no room for $new" >&2; exit 1
+  }
+  # An update that was cut off half way (a power cut) has left the version it set aside: that one comes back first.
+  if [[ -d $www/mare.old ]] && ! grep -q "MARE_VERSION = '$was'" "$www/mare/app.js" 2>/dev/null; then
+    [[ ! -s $cf.old ]] || { mv -f "$cf.old" "$cf"; restart_caddy; }
+    rm -rf "$www/mare"; mv "$www/mare.old" "$www/mare"
+  fi
   [[ -n $new && -n $nav ]] || refuse "Version ${new:-?} could not be read; it was not installed."
 
-  rm -rf "$www/mare.new" "$www/mare.old"; mkdir -p "$www/mare.new"
-  cp -a "$src/app/." "$www/mare.new/" && chmod -R a+rX "$www/mare.new" || { rm -rf "$www/mare.new"; refuse "Version $new could not be copied; it was not installed."; }
-  caddyfile "$nav" >"$cf.new"
+  rm -rf "$www/mare.new" "$www/mare.old" "$cf.old"
+  mkdir -p "$www/mare.new" && cp -a "$src/app/." "$www/mare.new/" && chmod -R a+rX "$www/mare.new" || noroom
+  caddyfile "$nav" >"$cf.new" || noroom
   if ! caddy validate --config "$cf.new" --adapter caddyfile >/dev/null 2>&1; then
     rm -rf "$www/mare.new" "$cf.new"; refuse "Version $new has a server configuration this container rejects; it was not installed."
   fi
   cmp -s "$cf.new" "$cf" || changed=1
+  if ((changed)); then cp -p "$cf" "$cf.old" || noroom; fi
+  # Onto the disk before anything points to it: after a power cut the settings said "installed" and every file was empty.
+  sync -f "$www/mare.new" "$cf.new" 2>/dev/null || sync
 
   mv "$www/mare" "$www/mare.old" && mv "$www/mare.new" "$www/mare"
-  if ((changed)); then cp -p "$cf" "$cf.old"; mv "$cf.new" "$cf"; restart_caddy; else rm -f "$cf.new"; fi
+  if ((changed)); then mv "$cf.new" "$cf"; restart_caddy; else rm -f "$cf.new"; fi
   for _ in $(seq 1 10); do
     # Read the whole file first: "curl | grep -q" stops reading at the version line, curl then reports a failed write,
     # and with a big enough app.js a healthy release was undone (1.10.0 passed 7 times in 10, 1.10.1 never).
@@ -613,8 +627,8 @@ apply_local() {
     sleep "${MARE_HEALTH_WAIT:-2}"
   done
   if ((!okh)); then   # put everything back
+    if ((changed)); then mv "$cf.old" "$cf"; restart_caddy; fi     # the music first
     rm -rf "$www/mare"; mv "$www/mare.old" "$www/mare"
-    if ((changed)); then mv "$cf.old" "$cf"; restart_caddy; fi
     refuse "Version $new did not start here and was undone. Waiting for the next release."
   fi
 

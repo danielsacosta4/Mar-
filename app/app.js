@@ -1,6 +1,13 @@
 /* Maré — a Navidrome (Subsonic / OpenSubsonic) web client. */
 'use strict';
 window.MARE_VERSION = '1.11.0';
+// Opened in the very second the server exchanged its files, the page can be of one release and its scripts of another:
+// then once more, from the start.
+try {
+  if (window.MARE_V && window.MARE_V !== window.MARE_VERSION && sessionStorage.getItem('mare.mix') !== window.MARE_VERSION) {
+    sessionStorage.setItem('mare.mix', window.MARE_VERSION); location.reload();
+  }
+} catch { /* no storage: as it is */ }
 
 /* ================= Utilities ================= */
 
@@ -522,8 +529,17 @@ function trackRows(songs, { art = false, album = true, numbers = 'track', discs 
 // Capitals with accents (Ã, Ç, É) are taller than the tight lines of the big titles: they get a little more room.
 const accented = (t) => /[\u0300-\u036f]/.test(String(t || '').normalize('NFD'));
 // A big title whose longest word is wider than its column gets smaller until it fits (it was cut in the middle: "SAUDAD-E").
+const titles = new Set();   // the ones on the page: fitted again when the window gets another width (a turned iPad)
+let titleWidth = window.innerWidth, titleTimer = 0;
+window.addEventListener('resize', () => {
+  clearTimeout(titleTimer);
+  titleTimer = setTimeout(() => { if (window.innerWidth !== titleWidth) { titleWidth = window.innerWidth; [...titles].forEach((el) => fitTitle(el)); } }, 120);
+});
 function fitTitle(el) {
   if (!el) return;
+  titles.forEach((x) => { if (!x.isConnected) titles.delete(x); });
+  if (!el.isConnected) return;
+  titles.add(el);
   const fit = () => {
     el.style.fontSize = '';
     const size = parseFloat(getComputedStyle(el).fontSize), room = el.clientWidth;   // before the word may stretch the column
@@ -531,7 +547,7 @@ function fitTitle(el) {
     Object.assign(el.style, free);
     const word = el.getBoundingClientRect().width;
     for (const k in free) el.style[k] = '';
-    if (word > room) el.style.fontSize = Math.max(34, Math.floor(size * room / word) - 1) + 'px';
+    if (word > room) el.style.fontSize = Math.max(28, Math.floor(size * room / word) - 1) + 'px';
   };
   fit();
   if (document.fonts && document.fonts.status !== 'loaded') document.fonts.ready.then(() => el.isConnected && fit());
@@ -1640,10 +1656,10 @@ View.albums = async (main, params) => {
   const byLetter = sort === 'alphabeticalByName' ? (a) => a.name : sort === 'alphabeticalByArtist' ? (a) => a.artist : null;
   let letter = null;
   let offset = 0;
-  const size = 60;
+  const size = 60, route = UI.route;
   const more = async () => {
     const list = await albums(sort, size, offset);
-    if (UI.route.name !== 'albums') return;
+    if (UI.route !== route) return;   // left, or left and opened again: that page has a list of its own
     $('#album-grid').insertAdjacentHTML('beforeend', list.map((a) => {
       const l = byLetter && firstLetter(byLetter(a));
       const head = l && l !== letter ? `<h2 class="az-head">${esc(letter = l)}</h2>` : '';
@@ -1791,10 +1807,10 @@ View.songs = async (main) => {
     <button class="btn btn-primary" data-act="mix-library">${icon('shuffle')}Shuffle all</button></div>
     <div id="song-list"></div><div class="load-more"><button class="btn" id="more" hidden>Load more</button></div>`;
   let offset = 0, listId = null;
-  const size = View.songs.size || 100;   // (a test sets a smaller page)
+  const size = View.songs.size || 100, route = UI.route;   // (a test sets a smaller page)
   const more = async () => {
     const r = await API.call('search3', { query: '', songCount: size, songOffset: offset, albumCount: 0, artistCount: 0 });
-    if (UI.route.name !== 'songs') return;
+    if (UI.route !== route) return;
     const songs = r.searchResult3?.song || [];
     // One list for the whole page: a row plays on through every song loaded so far.
     $('#song-list').insertAdjacentHTML('beforeend', trackRows(songs, { art: true, numbers: 'index', into: listId }));
@@ -1808,9 +1824,10 @@ View.songs = async (main) => {
 };
 
 View.playlists = async (main) => {
+  const route = UI.route;
   main.innerHTML = `<h1 class="page-title">Playlists</h1><div id="pl"></div>`;
   const r = await API.call('getPlaylists', {}, { cache: MIN });
-  if (UI.route.name !== 'playlists') return;
+  if (UI.route !== route) return;
   const list = r.playlists?.playlist || [];
   $('#pl').outerHTML = list.length ? grid(list, playlistCard) : '<div class="empty"><h3>No playlists yet</h3><p>Playlists you make in Navidrome show up here.</p></div>';
 };
@@ -1955,7 +1972,7 @@ async function searchResults(q) {
     so[0] && { kind: 'song', v: so[0], r: rank(so[0].title) }].filter(Boolean).sort((a, b) => a.r - b.r)[0];
   const t = top.v;
   const topHtml = `<a class="top-result" href="${top.kind === 'artist' ? '#/artist/' + esc(t.id) : top.kind === 'album' ? '#/album/' + esc(t.id) : '#/album/' + esc(t.albumId)}">
-      <div class="art${top.kind === 'artist' ? '" style="border-radius:50%' : ''}">${artImg(t.coverArt, 200)}</div>
+      <div class="art${top.kind === 'artist' ? '" style="border-radius:50%' : ''}">${t.coverArt || top.kind !== 'artist' ? artImg(t.coverArt, 200) : `<div class="art-fallback">${icon('artist')}</div>`}</div>
       <div><h3>${esc(t.name || t.title)}</h3><p>${top.kind === 'artist' ? 'Artist' : top.kind === 'album' ? 'Album · ' + esc(t.artist) : 'Song · ' + esc(t.artist)}</p></div>
     </a>`;
   box.innerHTML = `<div class="search-split">
@@ -2056,18 +2073,20 @@ const UI = {
   restoreScroll() {
     const to = this.backTo, m = $('#main'), t0 = Date.now(), h = location.hash;
     this.backTo = null;
-    if (!to || !to.top) return;
+    const keys = this.byKey;   // somebody who goes by the keyboard also gets the focus back on the link they pressed
+    if (!to || (!to.top && !keys)) return;
     let calm = 0, own = false;   // own: the listener took over: from the first touch or turn of the wheel the page is theirs
     const mine = () => { own = true; };
     for (const ev of ['touchstart', 'wheel', 'pointerdown', 'keydown']) m.addEventListener(ev, mine, { once: true, passive: true });
     const step = () => {
       if (own || location.hash !== h) return;
       const link = to.href ? this.links(to.href)[to.nth] : null;
-      let y = link ? m.scrollTop + link.getBoundingClientRect().top - to.y : to.top;
+      let y = link && to.top ? m.scrollTop + link.getBoundingClientRect().top - to.y : to.top;
       if (Math.abs(y - to.top) > Math.max(m.clientHeight, to.top * .15)) y = to.top;   // the list has changed: that link moved elsewhere
       const off = y - m.scrollTop;
       if (Math.abs(off) > 1) { m.style.scrollBehavior = 'auto'; m.scrollTop = y; m.style.scrollBehavior = ''; }
       calm = Math.abs(off) > 1 ? 0 : calm + 1;
+      if (keys && link && calm === 1 && (!document.activeElement || document.activeElement === document.body || document.activeElement === m)) link.focus({ preventScroll: true });
       if (calm < 8 && Date.now() - t0 < 3000) setTimeout(step, calm ? 80 : 30);   // (rows above it may still take their real height)
     };
     step();
