@@ -123,7 +123,7 @@ test/
                   The mock listens on MARE_MOCK_PORT (default 8765), so several suites can run at once.
   test_round19.py 1.10.1: the audit's repairs, 11 cases (CASES=1,6 …): Navidrome gone / back, refused sign-in, full storage,
                   downloads, kept plays, song ends, outside text, wording, keyboard, phone screens. Fails on 1.10.0.
-  test_round20.py 1.11: names, credits, label / year / genre / decade pages, Back's place, Your Year's album counting (10
+  test_round20.py 1.11: names, credits, label / year / genre / decade pages, Back's place, Your Year's album counting, the reviewers' finds (11
                   cases). Uses mock_names.py: 330 extra albums with credits, switched on by `/__names?1`. The mock now also
                   has Navidrome's "tiny words" rule (below, 1.11.0).
   run.sh          Runs all suites, JOBS (4) at a time, each with its own mock and port (~10 min); SUITES="test_core …" for
@@ -690,12 +690,21 @@ uses `LANG=C.UTF-8` to avoid locale noise.
   A page left before it was ready no longer draws over the next one (`UI.render`, `UI.route` compared). `fitTitle()` measures
   the longest word outside its flex column. **Counting albums** (Your Year, Moments: `addUpAlbums`): one title counts together
   when the first artist of one entry is among the other's; live / acoustic / remix versions and namesakes stay apart
-  (`version()`, `eachArtist()`); past years are read again once (`Listens` `v: 2`). `API.cache` drops answers older than 30 min.
+  (`version()`, `eachArtist()`); past years are read again once (`Listens` `v: 2`; while ListenBrainz is away the old copy serves). Navidrome joins several artist tags as "A • B" and sends the
+  same to ListenBrainz: `eachArtist()` splits it; "(Taylor's Version)" is another album. `API.cache` drops answers older than
+  30 min. Every page that waits for an answer compares `UI.route` with the one it started with (the name of the page is not
+  enough: left and opened again drew the list twice). `fitTitle()` runs again when the window's width changes.
   **Caddyfile (one restart):** `/story/*` → 127.0.0.1:7345 (for 1.11.1; 502 until then), `grace_period 1s`, SIGQUIT before the
   restart, `max_header_size 256KB` (saving a playlist is ONE GET with every song id: 5,000 songs = 150 KB; NPMplus may
   refuse far shorter ones, not checked), fixed User-Agent for MusicBrainz, and the log keeps only the first 100
   characters of an address before the "?" and no headers: Caddy wrote every failed Navidrome call with its sign-in into the
-  container's journal. **Installer:** `put()` writes files beside the old one and moves them (the running updater was overwritten).
+  container's journal. **Installer:** `put()` writes files beside the old one and moves them (the running updater was
+  overwritten); `sync -f` before the new app and settings are put in place (a power cut within ~30 s left every file empty,
+  for good); an update cut off half way is put back at the next hourly check; a full disk is "trying again in an hour", not a
+  failed release. app.js reloads once when it and index.html are of different releases. **Rollback:** the commit goes in both
+  places, `MARE_REF=<commit> bash -c "$(curl -fsSL https://raw.githubusercontent.com/danielsacosta4/Mar-/<commit>/mare.sh)"`,
+  because mare.sh writes the Caddyfile. **During the update's restart** a playing song pauses 5–8 s and goes on; an iPhone with
+  Phone playback quality "Original" can stay stopped (as in 1.10.1: `Ahead.stallCheck` only runs with copies).
 
 ## Roadmap (agreed with the owner; each needs a plan + go-ahead first)
 

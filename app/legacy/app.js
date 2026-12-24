@@ -691,6 +691,7 @@ function fitTitle(el) {
   });
   if (!el.isConnected) return;
   titles.add(el);
+  if (!el.children.length && /\S\/\S/.test(el.textContent)) el.innerHTML = esc(el.textContent).replace(/\//g, "/<wbr>");
   const fit = () => {
     el.style.fontSize = "";
     const size = parseFloat(getComputedStyle(el).fontSize), room = el.clientWidth;

@@ -28,7 +28,7 @@ desk=dict(viewport={'width':1280,'height':800})
 # What a page shows, whatever its markup: only text that is really on the page counts.
 HELP=r"""window.T={
   vis(el){ if(!el) return ''; const w=document.createTreeWalker(el,4); let s='',n; while((n=w.nextNode())){ if(!n.data.trim()){ s+=' '; continue } const r=document.createRange(); r.selectNodeContents(n);
-    if([...r.getClientRects()].some(x=>x.width&&x.height)&&getComputedStyle(n.parentElement).visibility!=='hidden') s+=n.data+' ' } return s.replace(/\s+/g,' ').replace(/ ([,.])/g,'$1').trim() },
+    if([...r.getClientRects()].some(x=>x.width&&x.height)&&getComputedStyle(n.parentElement).visibility!=='hidden') s+=n.data+' ' } return s.replace(/\s+/g,' ').replace(/ ([,.])/g,'$1').replace(/\/ (?=\S)/g,'/').trim() },
   shown(el){ const r=el.getBoundingClientRect(); return r.width>0&&r.height>0&&getComputedStyle(el).visibility!=='hidden' },
   rows(){ return [...document.querySelectorAll('.credits dt')].filter(T.shown).map(d=>{ const v=d.nextElementSibling; return {k:T.vis(d), v:T.vis(v), a:Object.fromEntries([...v.querySelectorAll('a')].filter(T.shown).map(a=>[T.vis(a),a.getAttribute('href')]))} }) },
   btn(re,root=document){ return [...root.querySelectorAll('button,[role=button],a')].filter(b=>T.shown(b)&&new RegExp(re,'i').test(T.vis(b)))[0] },
@@ -405,6 +405,7 @@ async def c11(p, br):
     await go(pg, '#/album/n12', '.track'); await pg.wait_for_timeout(500); a=await pg.evaluate(FIT, '.sleeve-front h1'); await pg.set_viewport_size({'width':744,'height':1133}); await pg.wait_for_timeout(500); b=await pg.evaluate(FIT, '.sleeve-front h1'); await pg.set_viewport_size({'width':1133,'height':744}); await pg.wait_for_timeout(500); c=await pg.evaluate(FIT, '.sleeve-front h1')
     say(b['size']<a['size'] and b['lines']<=2 and c==a, 'the window turned and turned back: the title fits each time', [a,b,c]); await ctx.close()
     ctx,pg=await signin(br, **phone(p, 360, 780)); await go(pg, '#/genre/'+quote('Electroacoustic/Avantgarde',safe=''), '#main h1'); await pg.wait_for_timeout(600); r=await pg.evaluate("()=>{ const b=document.querySelector('#main .detail-actions .btn').getBoundingClientRect(), m=document.querySelector('#main'); return [m.scrollWidth-m.clientWidth, Math.round(b.right), innerWidth, Math.round(b.height)] }"); say(r[0]<=0 and r[1]<=r[2]-15, 'a very long genre on a small phone: the button stays inside the page', r)
+    r=await pg.evaluate("()=>{ const e=document.querySelector('#main h1'), w=document.createTreeWalker(e,4), l=[]; let n; while(n=w.nextNode()){ const r=document.createRange(); r.selectNodeContents(n); l.push([n.data, new Set([...r.getClientRects()].map(x=>Math.round(x.top))).size]) } return l }"); say(r==[['Electroacoustic/',1],['Avantgarde',1]], 'its title goes on below after the slash, no word cut in two', r)
     # A name that can't be searched, with one album of its own
     await go(pg, '#/library'); ok=await pg.evaluate("Catalog.person('p-ryu')"); await go(pg, '#/artist/p-ryu', '#main .card'); await pg.wait_for_timeout(700); t=await pg.evaluate("T.vis(document.querySelector('#main'))"); say(ok and 'Other albums name them too' in t, 'a name Navidrome can\'t search says so on the artist\'s page', [ok, t[:80]]); await ctx.close()
 
