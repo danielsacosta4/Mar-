@@ -1,0 +1,89 @@
+{
+ "css": "/tmp/claude-0/s/486942762126/scratchpad/memory/draw-month/app/story.css (styles, written to be appended to app.css) and /tmp/claude-0/s/486942762126/scratchpad/memory/draw-month/app/story.js (markup; throw-away logic: the names in \"First Heard\" and \"not in your library\" are typed in by hand, and \"Show all 16\" and the sheet buttons do nothing). Redraw with /tmp/claude-0/s/486942762126/scratchpad/memory/draw-month/shoot.py and board.py after starting mock_server.py there on port 8923.",
+ "pictures": [
+  {
+   "path": "/tmp/claude-0/s/486942762126/scratchpad/memory/draw-month/1-your-year-months-computer.png",
+   "shows": "Your Year, Month by Month: every column is a link, month names underlined, October under the mouse"
+  },
+  {
+   "path": "/tmp/claude-0/s/486942762126/scratchpad/memory/draw-month/2a-month-top-computer.png",
+   "shows": "October 2026 as it opens on a computer: title and the twelve columns on one thick rule, 177 songs played, Play this month, Albums"
+  },
+  {
+   "path": "/tmp/claude-0/s/486942762126/scratchpad/memory/draw-month/2b-month-whole-page-computer.png",
+   "shows": "The whole October page: Albums (12, then the rest in words), Songs (10), First Heard This Month"
+  },
+  {
+   "path": "/tmp/claude-0/s/486942762126/scratchpad/memory/draw-month/2c-month-night-edition-computer.png",
+   "shows": "Extra: the same page in the dark night edition"
+  },
+  {
+   "path": "/tmp/claude-0/s/486942762126/scratchpad/memory/draw-month/2d-current-month-computer.png",
+   "shows": "Extra: the current month, December, '139 songs played so far'. First Heard and the not-in-library line are left out of this one only because their data was typed in for October"
+  },
+  {
+   "path": "/tmp/claude-0/s/486942762126/scratchpad/memory/draw-month/3a-month-top-phone.png",
+   "shows": "Phone: October as it opens"
+  },
+  {
+   "path": "/tmp/claude-0/s/486942762126/scratchpad/memory/draw-month/3b-month-scrolled-phone.png",
+   "shows": "Phone, scrolled: end of the six albums, 'Show all 16', what isn't in the library, start of Songs"
+  },
+  {
+   "path": "/tmp/claude-0/s/486942762126/scratchpad/memory/draw-month/3c-month-end-phone.png",
+   "shows": "Phone, end of the page: last songs and First Heard This Month"
+  },
+  {
+   "path": "/tmp/claude-0/s/486942762126/scratchpad/memory/draw-month/4a-question-computer.png",
+   "shows": "The question asked once, computer, over Home"
+  },
+  {
+   "path": "/tmp/claude-0/s/486942762126/scratchpad/memory/draw-month/4b-question-phone.png",
+   "shows": "The question asked once, phone"
+  },
+  {
+   "path": "/tmp/claude-0/s/486942762126/scratchpad/memory/draw-month/4c-question-over-10000-plays-computer.png",
+   "shows": "Extra: the same question for more than 10,000 plays (says ListenBrainz sends one e-mail and that the token is used), computer"
+  },
+  {
+   "path": "/tmp/claude-0/s/486942762126/scratchpad/memory/draw-month/4d-question-over-10000-plays-phone.png",
+   "shows": "Extra: the over-10,000 version on the phone"
+  },
+  {
+   "path": "/tmp/claude-0/s/486942762126/scratchpad/memory/draw-month/5a-settings-three-states-computer.png",
+   "shows": "Settings line 'Listening history', computer: reading, kept, failed, one under the other"
+  },
+  {
+   "path": "/tmp/claude-0/s/486942762126/scratchpad/memory/draw-month/5b-settings-three-states-phone.png",
+   "shows": "The same three states on the phone, side by side"
+  }
+ ],
+ "decisions": [
+  "Month masthead, computer: title and the year's twelve columns stand on the same 5 px rule, side by side, and the tallest column is as tall as the capitals. This replaces a separate 90 px chart under the title, so two rows of albums fit in the first 900 px.",
+  "One title size for all months, so nothing moves when stepping from month to month: clamp(92px, 10.4vw, 196px) on the computer (150 px at 1440), 21vw on the phone (82 px at 390). It is set by the widest English name, September, at 4.34 em; all Portuguese names are narrower (novembro 4.13).",
+  "Up to 1200 px wide the columns go under the title over the full width (110 px high; 96 px on the phone). Checked at 1440, 1240, 1000 and 390 px.",
+  "This month is a solid column with its name in ink; the others are outlines with grey names. No red in this chart. The number above a column shows on hover only.",
+  "Month names are cut to three letters without a dot, because the browser gives 'Sept' in British English and 'out.' in Portuguese.",
+  "Under the rule: '177 songs played' then 'Play this month'. Moved up from the Songs heading, which is more than 1,000 px down on the computer and further on the phone.",
+  "'Songs played' instead of 'plays' in the month total and on the album cards, so 31 + 22 + ... adds up to 177 in the same words. Song rows keep '7 plays'. Current month: '139 songs played so far'.",
+  "Order: Albums, Songs, First Heard This Month. What isn't in the library is a line under Albums, not a last section: a big heading over one sentence looked empty.",
+  "Albums, computer: 12 covers, exactly two rows of six at 1440, then 'Also played: Canções de Bolso, Duas Vozes ...' as links, so albums 13 and on are not lost.",
+  "Albums, phone: 6 covers, then a full-width button 'Show all 16'. The page went from 3,736 to 2,758 px.",
+  "First Heard: small grey picture, name in condensed capitals, and '3 October, with Small Rooms' (the day and the album it began with). Oldest first, no numbers. Three columns on the computer, one on the phone.",
+  "Your Year: month names underlined as the sign of a link, a pale block over the whole column on hover, 68 px under the chart instead of 26, and the note ends 'Choose a month to see what you played.'",
+  "Sheet: heading 'Your listening history'. It first says what the listener gets ('Maré can show when you first played an album, when you played it most, and when you last did.'), then the agreed server sentence, then 'You can stop this and delete the history in Settings.' Buttons 'Not now' / 'Read my history', 44 px high on the phone.",
+  "Settings line sits between Updates and Globe lookups. The state comes first in ink, in red only for failure: 'Reading: 3,000 of 8,412 plays.' + Stop; '8,412 plays, since March 2019.' + 'Last read today at 18:40.' + Stop and delete; 'Not read yet. ListenBrainz stopped answering after 3,000 of 8,412 plays. Your server tries again every hour.' + Try again."
+ ],
+ "problems": [
+  "Twelve columns on a 390 px phone are 25 px wide, 30 px with the gap: under the 44 px thumb rule, though about 130 px tall with the name. A wrong tap opens the neighbouring month. If that matters, add 'September / November' links at the foot of the page. Not drawn.",
+  "The year's masthead size (13vw) does not work for months: at 1440 'September' would be about 800 px wide and push the columns out.",
+  "The agreed sheet text says nothing about the ListenBrainz token or the e-mail. Above 10,000 plays both happen, so the sheet should say so (4c, 4d). That means the app needs the play count before it asks, and the connect sheet's 'It's stored only in this browser' should be checked against sending the token to the server.",
+  "DESIGN.md does not say whether the server retries a failed first read by itself. The failed line promises 'tries again every hour'; change the words if it won't.",
+  "The red play counts above the album covers follow today's Your Year, but twelve on one page is a lot of red for a colour meant for 'now playing' and progress. Kept for consistency; ink would be calmer if both pages change together.",
+  "Existing fault found: .chart-title (app.css:261, line height 1 with hidden overflow) cuts the accent off capitals such as INÊS. Fixed for First Heard only, with .16em of padding; Home's and Your Year's chart rows need the same.",
+  "Month names and dates follow the browser's language, not the app's: a Portuguese browser would show OUTUBRO and '3 de outubro' inside English sentences. Your Year already does this; the month page makes it large.",
+  "An artist first heard this month who isn't in the library has no picture and no page. I assume such artists appear only in the 'not in your library' line; that rule must be written down.",
+  "Months still to come: drawn as neither bar nor link in the plan, but not in these pictures, because in December every month has plays. The empty month, and the 'off' and 'waiting for ListenBrainz' Settings states, are also not drawn.",
+  "Checked in Chromium only: not Firefox, Safari's engine or the iOS 12 copy, where flex 'gap' and text-wrap: pretty are missing (the first makes '177 songs played' and 'Play this month' touch on wide screens)."
+ ]
+}

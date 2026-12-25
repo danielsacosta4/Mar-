@@ -1,6 +1,6 @@
 /* Maré — a Navidrome (Subsonic / OpenSubsonic) web client. */
 'use strict';
-window.MARE_VERSION = '1.11.1';
+window.MARE_VERSION = '1.12.0';
 // Opened in the very second the server exchanged its files, the page can be of one release and its scripts of another:
 // then once more, from the start.
 try {
@@ -1683,6 +1683,7 @@ View.album = async (main, params, id) => {
   main.innerHTML = `<div class="sleeve"><div class="sleeve-front"><div class="art skel"></div></div><div class="sleeve-back"></div></div>`;
   const { album: a, songs } = await albumSongs(id);
   if (UI.route.id !== id) return;
+  const past = Past.album(a, songs);   // your history with it (past.js); null: nothing is said about it, and the page is as it always was
   const starred = !!a.starred;
   if (starred) UI.starredAlbums.add(a.id); else UI.starredAlbums.delete(a.id);
   const total = songs.reduce((t, s) => t + (s.duration || 0), 0);
@@ -1704,12 +1705,13 @@ View.album = async (main, params, id) => {
           <button class="btn btn-fav${starred ? ' on' : ''}" data-act="star-album" data-id="${esc(a.id)}">${heartIcon(starred)}${starred ? 'Favorited' : 'Favorite'}</button>
           <button class="btn btn-more" data-act="menu-album" data-id="${esc(a.id)}" aria-label="More">${icon('more')}</button>
         </div>
-        ${trackRows(songs, { sides: true })}
-        <p class="album-foot">${plural(songs.length, 'song')}, ${fmtLong(total)}${a.played ? ` · last played ${esc(new Date(a.played).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }))}` : ''}</p>
+        ${trackRows(songs, { sides: true, plays: past?.plays })}
+        <p class="album-foot">${plural(songs.length, 'song')}, ${fmtLong(total)}${a.played && !past ? `<span class="foot-last"> · last played ${esc(new Date(a.played).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }))}</span>` : ''}</p>
         <div class="liner" id="liner">${creditsHtml(a, songs)}${typeof specSheet === 'function' ? specSheet(songs) : ''}</div>
       </div>
     </article>
     <div id="album-more"></div>`;
+  if (past) Past.show();
   if (UI.vt) $('.sleeve-front .art', main).style.viewTransitionName = 'cover';
   applyTint($('.sleeve-front', main), API.cover(a.coverArt, 300));
   fitTitle($('.sleeve-front h1', main));
@@ -1771,6 +1773,7 @@ View.artist = async (main, params, id) => {
     <div class="profile-cols"><div id="artist-bio"></div><div id="artist-top"></div></div>
     ${disco}
     <div id="artist-similar"></div>`;
+  if (Past.artist(a, list)) Past.show();
   applyTint($('.profile', main), API.cover(a.coverArt || list[0]?.coverArt, 300));
 
   // These depend on Navidrome's metadata agents (ListenBrainz / Last.fm); show them only when they return something.

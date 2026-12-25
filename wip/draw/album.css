@@ -1,0 +1,73 @@
+/* ---------- Your history (album page) ---------- */
+/* Drawn twice, one shown: under the rating in the coloured column (story-a), or after the songs (story-b). */
+.story-a, .story-b { container-type: inline-size; }
+.story-b { display: none; }
+.story { position: relative; margin-top: 14px; padding-top: 12px; border-top: 2px solid currentColor; }
+.story .label { margin: 0; }
+.story-line a, .story-line span { white-space: nowrap; }   /* a date never breaks in two */
+.story-line { margin: 7px 0 0; font: italic 19px/1.3 var(--font-serif); }
+.story-facts { display: grid; grid-template-columns: repeat(2, minmax(max-content, 1fr)); gap: 10px 16px; margin: 11px 0 0; }
+.story-facts dt { font: 700 11px/1.3 var(--font); text-transform: uppercase; letter-spacing: .12em; }
+.story-facts dd { margin: 1px 0 0; font: 16.5px/1.3 var(--font-serif); }
+/* One flat column per year on one line that never breaks: a silent year is the bare line. */
+.story-years { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); height: 40px; margin: 14px 0 19px; border-bottom: 2px solid currentColor; }
+.story-years span { position: relative; display: flex; align-items: flex-end; justify-content: center; }
+.story-years i { width: 62%; margin-bottom: -1px; background: currentColor; }
+.story-years b { position: absolute; left: 50%; bottom: -19px; transform: translateX(-50%); font: 700 12.5px/1 var(--font-display); font-stretch: 62%; letter-spacing: .02em; }
+/* Narrow computer windows (under about 1150 px) and 320 px phones: label and date on one line each, so no date breaks in two. */
+@container (max-width: 299px) {
+  .story-facts { grid-template-columns: minmax(0, 1fr); gap: 5px; }
+  .story-facts div { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+}
+/* Room for it: the three dates in one row, the total beside the label (as "21 min" sits beside "Side A"). */
+@container (min-width: 420px) {
+  .story-facts { grid-template-columns: repeat(3, auto); justify-content: space-between; }
+  .story-all { position: absolute; top: 9px; right: 0; }
+  .story-all dt { display: none; }
+  .story-all dd { margin: 0; font: italic 16px/1.2 var(--font-serif); }
+}
+/* Side A and Side B next to each other: words under Side A, columns under Side B. */
+@container (min-width: 720px) {
+  .story { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 36px; }
+  .story > * { grid-column: 1; }
+  .story-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); justify-content: stretch; }
+  .story-all { position: static; }
+  .story-all dt { display: block; }
+  .story-all dd { margin: 1px 0 0; font: 16.5px/1.3 var(--font-serif); }
+  .story-years { grid-column: 2; grid-row: 1 / span 3; align-self: end; height: 78px; margin-top: 0; }
+}
+
+/* The header line: words together, the quality label after them or under them, always from the left edge. */
+.sleeve-front .detail-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 10px; opacity: 1; }
+.sleeve-front .detail-meta .qbadge { margin: 0; }
+
+/* Doors in reading text: a thin line under the words. */
+.sleeve { --door: var(--ink-3); }
+.sleeve-front { --door: rgba(var(--on-tint), .5); }
+.story a, .detail-meta a, .detail-meta button, .credits a, .credits button { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; text-decoration-color: var(--door); }
+.detail-meta button, .credits button { font: inherit; }
+.credits .nm { white-space: nowrap; }
+.credits-box { display: grid; gap: 16px; justify-items: start; }
+.credits-box .credits { width: 100%; }
+.credits-all { font: 700 11.5px var(--font); text-transform: uppercase; letter-spacing: .12em; border-bottom: 2px solid currentColor; padding-bottom: 3px; }
+
+@media (max-width: 980px), (min-width: 1618px) { .story-a { display: none; } .story-b { display: block; } }
+.story-b .story { margin-top: 0; padding-top: 14px; border-top: 3px solid var(--rule); }
+.story-b .story-facts dt { color: var(--ink-2); }
+.story-b .story-years b { color: var(--ink-2); }
+@media (max-width: 700px) {
+  .story-facts { margin-top: 13px; gap: 12px 20px; }
+  .story-facts dd { font-size: 17px; }
+  .story-years { height: 52px; margin-top: 16px; }
+  /* Credits as a list with lines, like "Your copy" under it: a row is as tall as a thumb. */
+  .credits { grid-template-columns: minmax(0, 1fr); gap: 0; border-bottom: 1px solid var(--line); }
+  .credits div { display: grid; grid-template-columns: 116px minmax(0, 1fr); gap: 0 12px; padding: 8px 0; border-top: 1px solid var(--line); }
+  .credits dt { padding-top: 7px; line-height: 1.3; }
+  .credits dd { margin: 0; font-size: 17px; line-height: 27px; }
+}
+/* Fingers: taller places to tap, same look. */
+.touch .detail-meta a, .touch .detail-meta button, .touch .story a, .touch .credits a, .touch .credits button { position: relative; }
+.touch .detail-meta a::after, .touch .detail-meta button::after, .touch .story a::after { content: ""; position: absolute; top: -14px; right: -5px; bottom: -14px; left: -5px; }
+.touch .credits a::after, .touch .credits button::after { content: ""; position: absolute; top: -5px; right: -3px; bottom: -5px; left: -3px; }
+.touch .credits .nm:only-child a::after { top: -14px; bottom: -14px; }
+.touch .credits-all { min-height: 44px; }

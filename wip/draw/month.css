@@ -1,0 +1,86 @@
+/* ---------- 1.12.0 Months: Your Year's columns as links, and a page for each month ---------- */
+
+/* Your Year: a column is a link over its whole height, its name included. */
+.vbars.month-links { margin-bottom: 68px; }
+a.vbar .vbar-l { text-decoration: underline; text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
+a.vbar::before { content: ""; position: absolute; inset: -6px -3px -30px; }
+@media (hover: hover) {
+  a.vbar:hover::before { background: var(--hover); }
+  a.vbar:not(.hi):hover .vbar-n, a.vbar:not(.hi):hover .vbar-l { color: var(--ink); }
+}
+
+/* The month's masthead. The title and the year's twelve columns stand on the same thick rule, and the tallest column is
+   as tall as the letters. One size for every month: it holds "September" (4.34 em), so nothing moves from month to month. */
+.month-mast {
+  --mt: clamp(92px, 10.4vw, 196px);
+  position: relative; display: grid; grid-template-columns: calc(var(--mt) * 4.42) minmax(0, 1fr); column-gap: 24px; align-items: end;
+}
+.month-year { display: inline-block; margin-bottom: 16px; font: 700 11.5px/1.2 var(--font); text-transform: uppercase; letter-spacing: .12em; text-decoration: underline; text-decoration-thickness: 1.5px; text-underline-offset: 4px; }
+.month-mast h1 { margin: 0 0 calc(var(--mt) * -.055) calc(var(--mt) * -.03); font-size: var(--mt); white-space: nowrap; }
+.month-bar { grid-column: 1 / -1; height: 5px; background: var(--rule); }
+.mcols { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: 6px; height: calc(var(--mt) * .74 + 18px); }
+.mcol { position: relative; display: grid; grid-template-rows: 18px minmax(0, 1fr); }
+.mcol::after { content: ""; position: absolute; inset: 0 -3px -34px; }
+.mcol i { align-self: end; min-height: 4px; border: 2px solid var(--rule); border-bottom: 0; }
+.mcol b { font: 700 11px/14px var(--font); text-align: center; font-variant-numeric: tabular-nums; opacity: 0; }
+.mcol span { position: absolute; left: -4px; right: -4px; bottom: -31px; text-align: center; font: 700 10.5px/16px var(--font); text-transform: uppercase; letter-spacing: .06em; color: var(--ink-2); }
+.mcol.on i { background: var(--ink); }
+.mcol.on span { color: var(--ink); }
+@media (hover: hover) { .mcol:hover i { background: var(--ink); } .mcol:hover span { color: var(--ink); } .mcol:hover b { opacity: 1; } }
+.month-line { display: flex; align-items: baseline; gap: 22px; margin-top: 7px; }
+.month-line span { font: italic 18px/1.2 var(--font-serif); }
+.month-line a { font: 700 11.5px/1.2 var(--font); text-transform: uppercase; letter-spacing: .12em; }
+@media (hover: hover) { .month-line a:hover, .month-year:hover { color: var(--accent); } }
+.month-mast + .section { margin-top: 40px; }
+.month-mast + .section > .section-head { border-top: 0; padding-top: 0; }
+
+/* The rest of the month's albums, in words: a line to read, not more rows of covers. */
+.also { margin: 26px 0 0; max-width: 86ch; font: 17px/1.55 var(--font-serif); color: var(--ink-2); text-wrap: pretty; }
+.also + .also { margin-top: 6px; }
+.also a { color: var(--ink); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.month-all { display: none; }
+
+/* First heard: picture, name, the day and the album it began with. */
+.firsts { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); column-gap: 30px; margin-top: -4px; }
+.first { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 14px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.first img { width: 56px; height: 56px; object-fit: cover; filter: grayscale(1) contrast(1.06); }
+.first > span { display: grid; gap: 3px; min-width: 0; }
+.first .chart-title { padding-top: .16em; margin-top: -.16em; }   /* room for the accent on a capital (INÊS, ÂNGELA) */
+@media (hover: hover) { .first:hover img { filter: none; } .first:hover .chart-title { color: var(--accent); } }
+
+@media (max-width: 1340px) { .mcol span { letter-spacing: 0; } }
+@media (max-width: 1200px) {
+  .mcol span { letter-spacing: .06em; }
+  .month-mast { grid-template-columns: minmax(0, 1fr); row-gap: 0; }
+  .month-mast .mcols { height: 110px; margin-top: 16px; }
+  .month-mast .month-line { margin-top: 44px; justify-content: space-between; }
+}
+@media (max-width: 700px) {
+  .month-mast { --mt: 21vw; }
+  .month-year { margin-bottom: 12px; }
+  .mcols { column-gap: 5px; }
+  .month-mast .mcols { height: 96px; margin-top: 16px; }
+  .mcol b { display: none; }
+  .mcol { grid-template-rows: minmax(0, 1fr); }
+  .mcol span { font-size: 11px; letter-spacing: 0; }
+  .month-mast + .section { margin-top: 34px; }
+  .month-grid.short .card:nth-child(n+7), .month-grid.short ~ .also.rest { display: none; }
+  .month-grid.short ~ .month-all { display: flex; width: 100%; justify-content: center; margin-top: 22px; height: 44px; }
+  .month-grid.short ~ .also { margin-top: 20px; }
+  .touch .month-line a, .touch .month-year { position: relative; }
+  .touch .month-line a::after, .touch .month-year::after { content: ""; position: absolute; inset: -15px -8px; }
+}
+
+/* The question asked once, and its line in Settings. */
+.sheet .sheet-lead { color: var(--ink); font-style: normal; font-size: 18px; line-height: 1.38; }
+.story-sheet h2 { font-size: 44px; margin-bottom: 2px; }
+.story-sheet p { text-wrap: pretty; }
+.story-sheet .sheet-actions { margin-top: 10px; }
+.set-row.story-row.bad p b { color: var(--accent); font-weight: 600; }
+.set-row.story-row p { text-wrap: pretty; }
+.set-row.story-row p b { color: var(--ink); font-weight: 500; }
+@media (max-width: 700px) {
+  .story-sheet { padding: 22px 18px 18px; }
+  .story-sheet .sheet-actions { display: grid; grid-template-columns: auto minmax(0, 1fr); }
+  .story-sheet .btn { height: 44px; justify-content: center; }
+}

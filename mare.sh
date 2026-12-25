@@ -21,7 +21,7 @@ set -Eeuo pipefail
 export LANG=C.UTF-8 LC_ALL=C.UTF-8
 unset LANGUAGE
 
-MARE_VERSION="1.11.1"
+MARE_VERSION="1.12.0"
 TAG="mare"
 # Where the app comes from: the repository as a tarball (override for testing).
 # To go back to an earlier release, use that release's commit (listed with every release) in both places: this script

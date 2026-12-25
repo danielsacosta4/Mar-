@@ -273,12 +273,14 @@ Names.yearCard = (a) => albumCard(a).replace('<div class="card-title">', `${a.ye
 const NAMES = 4, CREDITS = 8, CARDS = 24;   // how much is shown at first: names in a row, rows of credits, cards
 
 // The line under an album's title: year, genre, songs played. On computers the first two are links; under a thumb they
-// would stand too close together, and the credits have them as well.
+// would stand too close together, and the credits have them as well. With your history on the page (past.js) the songs played
+// are said there; where that stands after the songs, the year it began leads to it.
 function albumMeta(a, songs) {
-  const genre = a.genre || songs.find((s) => s.genre)?.genre;
-  const plays = songs.reduce((t, s) => t + (s.playCount || 0), 0);
+  const genre = a.genre || songs.find((s) => s.genre)?.genre, past = Past.storyOf(a.id);
+  const plays = past ? 0 : songs.reduce((t, s) => t + (s.playCount || 0), 0);
+  const first = past?.first?.sure ? `<span class="meta-first"> · <button data-act="to-story">first played ${Past.of(past.first.at)[0]}</button></span>` : '';
   const word = (kind, v) => v && (document.documentElement.classList.contains('touch') ? esc(v) : Names.link(kind, v));
-  return `<span class="meta-words">${[word('year', a.year), word('genre', genre), plays && `<span class="meta-plays">${plural(plays, 'song')} played</span>`].filter(Boolean).join(' · ')}</span>`;
+  return `<span class="meta-words">${[word('year', a.year), word('genre', genre), plays && `<span class="meta-plays">${plural(plays, 'song')} played</span>`].filter(Boolean).join(' · ')}${first}</span>`;
 }
 
 // Credits, the way the back of a sleeve prints them. (One name or one row more than fits is simply shown: a button that

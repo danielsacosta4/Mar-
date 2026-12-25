@@ -1,0 +1,63 @@
+{
+ "pictures": [
+  {
+   "path": "/tmp/claude-0/s/486942762126/scratchpad/memory/draw-album/album-computer-light.png",
+   "shows": "(1) Computer 1440x900, light. Invented album 'Sal e Vento', 214 songs played over 2019-2026, with 2023 and 2024 silent. The whole 'Your history' block sits under 'Your rating' and is visible without scrolling."
+  },
+  {
+   "path": "/tmp/claude-0/s/486942762126/scratchpad/memory/draw-album/album-computer-dark.png",
+   "shows": "(2) The same page in the night edition. The album colour, and so the block, is identical; only the paper side turns dark."
+  },
+  {
+   "path": "/tmp/claude-0/s/486942762126/scratchpad/memory/draw-album/album-phone-top.png",
+   "shows": "(3) Phone 390x844, first screen. Header line '1979 · Fado · first played 2019' as three quiet links, with the quality label still on the same line."
+  },
+  {
+   "path": "/tmp/claude-0/s/486942762126/scratchpad/memory/draw-album/album-phone-history.png",
+   "shows": "(4) Phone, scrolled past the last song: 'Your history', year columns, liner notes, then the linked credits as a ruled list."
+  },
+  {
+   "path": "/tmp/claude-0/s/486942762126/scratchpad/memory/draw-album/album-special-cases.png",
+   "shows": "(5) Four special cases side by side on four album colours: not played yet; one song once; back after 4 years; since at least. Titles are smaller here than on the real page so each fits one line."
+  },
+  {
+   "path": "/tmp/claude-0/s/486942762126/scratchpad/memory/draw-album/album-computer-credits.png",
+   "shows": "Extra: computer 1440x900 scrolled to the linked credits, with 'and 3 more' and 'All credits'."
+  },
+  {
+   "path": "/tmp/claude-0/s/486942762126/scratchpad/memory/draw-album/album-computer-wide.png",
+   "shows": "Extra: 1920x950 window, where the block moves after the songs: facts under Side A, year columns under Side B."
+  }
+ ],
+ "decisions": [
+  "One markup, five layouts chosen by the block's own width (container queries), not the window. Under 300 px: label left, value right, four rows. 300-419 px (phone, 1280 window): 2x2. 420-719 px (1440 window): three dates in a row, with the total in serif italic at the right of the 'Your history' line, the way '21 min' sits beside 'Side A'. 720 px and up (1618+ window): 2x2 on the left, columns on the right, aligned with Side A and Side B. No container queries (iOS 12): 2x2.",
+  "Order inside the block: label, one-line sentence when true, dates, columns. The same order everywhere, also when spoken.",
+  "Rule above the block: 2 px in the lettering colour on the album colour, 3 px on paper. Without it, 'Your rating', 'Your history' and 'First played' read as three equal labels.",
+  "Sizes: labels 11 px bold capitals; dates 16.5 px serif (17 on phone); sentence 19 px serif italic; year names 12.5 px condensed bold.",
+  "Columns: 40 px tall in the coloured column, 52 on phone, 78 in the wide layout. Each fills 62% of its place, one ink, on one unbroken 2 px line. A silent year is the bare line. A year with even one play gets at least 7% height, so it is never mistaken for silence.",
+  "Year names: all of them up to 10 years (DESIGN.md did not say which years are labelled; the listener design had only first, best and last). Beyond 10: first, best and last, and the best is dropped when it would touch an end. Checked with 15 years at 249, 283, 358, 423 and 480 px.",
+  "No numbers on the columns: the total is in words, each column has a mouse tooltip ('2021: 67 songs played'), and the strip is spoken as one picture with every year.",
+  "Links in reading text get a permanent thin line (1 px, 42% ink on paper, 50% on the album colour). Without it nobody can tell a linked name from a plain one, and phones have no hover.",
+  "Names never break in the middle: name and comma stay together, except names over 34 characters. Dates in sentences never break either.",
+  "'and 3 more': only '3 more' is the button. 'All credits' appears from 10 rows up, so it never hides a single row; it shows 8. DESIGN.md says 'after 8 rows'.",
+  "Phone credits become a ruled list (label 116 px left, names right), matching 'Your copy' right below. A one-name row is 44 px tall; in rows with several names each line is 27 px.",
+  "Phone touch areas measured: header line links 44-50 px tall, history dates 45 px, single credit names 45 px, names in multi-name rows 27 px.",
+  "Header line hint wording: 'first played 2019'; 'last played 2024' when silent for a year or more; 'played since 2019' for the since-at-least case; nothing when never played.",
+  "Header line at full strength instead of 90%, because it now carries links. The quality label always starts at the left edge when it drops to a second line; today it is indented 6 px there.",
+  "Wording as drawn: 'Not played yet. In your library since 4 October 2026.' / 'One song from it, on 12 May 2024.' (the date is the link to the month) / 'Back after 4 years.' / 'Since at least'."
+ ],
+ "problems": [
+  "DESIGN.md's 2x2 facts plus columns did not fit the first screen at 1440x900: the block ended at 890 px and the player starts at 828, so one black stump showed above the player. With the three-in-a-row layout it ends at 819, but only with a one-line title. A two-line title, or a 1280x800 window, still needs a short scroll.",
+  "In a 1920 window the stars sit right on the edge of the player and the block is on the right side, so the 'first played' hint in the header must jump there. It did not need a scroll in the drawing (12 songs), but will on long albums.",
+  "Equal halves broke long dates in two ('20 December / 2026') at about 283 px. The first column now grows to its longest date, and the row layout takes over under 300 px. The longest dates ('30 September 2026') were measured on one line at 1440.",
+  "The hint makes the header line about as wide as the space next to the quality label. At 390 px 'Fado' and 'Hi-Res Lossless' just fit on one line. A longer genre (Electronic, Post-Rock) will push the label to a second line and the page down by about 25 px. In columns of about 300 px or less it always wraps.",
+  "Several names in one phone credit row cannot each have a 44 px touch area; they get 27 px per line. Giving 44 would make the Composers row about 130 px tall.",
+  "On the computer the credits grid leaves a hole under a short entry beside a long one (Genre next to Composers). That is how the page works today; I left it.",
+  "The columns start at the first year of the WHOLE history. For an album found last year in a 10-year history, that is mostly bare line. It is honest and comparable between albums, but should be looked at with the owner's real data.",
+  "Song rows still show Navidrome's own play counts. I made them add up to 214; in real life they will not always match 'In all'.",
+  "At 320 px wide the album page already overflows by 17 px today because of the five buttons (measured on the unchanged app). The block adds nothing to it. Not part of this design.",
+  "Not drawn: 'Not played for 4 years.', 'New to you this month.', 'All of it in May 2024', plays from other releases, and the opened 'and 3 more'. 'Not played for...' and 'New to you' use the same sentence line as 'Back after 4 years.'",
+  "Drawn and checked only in Chromium. Firefox, WebKit and the iOS 12 copy were not looked at."
+ ],
+ "css": "/tmp/claude-0/s/486942762126/scratchpad/memory/draw-album/story.css (append to app.css); markup: storyHtml() and headLine() in /tmp/claude-0/s/486942762126/scratchpad/memory/draw-album/story-draw.js; credits markup: creditsHtml() in /tmp/claude-0/s/486942762126/scratchpad/memory/draw-album/app/app.js"
+}

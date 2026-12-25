@@ -1,0 +1,87 @@
+{
+ "problems": [
+  {
+   "severity": "blocker",
+   "problem": "The page can say \"Not played for 4 years.\" or \"Not played yet.\" right after the owner played the album. The block replaces Navidrome's \"last played\", but the merged design reads only the ledger. All three drafts took the later of ledger and Navidrome; that rule was lost in the merge.",
+   "evidence": "The server reads LB hourly and the app syncs hourly, so the ledger can lag about 2 h, longer while the phone sleeps. Today's foot uses a.played (app.js:1677). getAlbum can be stale too: 5 min app cache (app.js:1369), then sw.js:116-145 answers from memory first, and scrobble is not in CHANGES (sw.js:12). Read from source, not run in the app.",
+   "fix": "Last played = latest of the ledger, Navidrome's `played` (album and songs) and plays this device has just sent. \"Not played yet\" only if Navidrome's plays are 0 and the ledger has no play of any of its songs from any release. Leave out \"In your library since\" for albums from Navidrome's first scan (Growth's rule, collection.js:449), because that date is the scan and not the purchase."
+  },
+  {
+   "severity": "blocker",
+   "problem": "\"FIRST PLAYED\" will often be false. The 60-day rule only covers albums heard in the first two months of scrobbling. A favourite owned for years and first scrobbled in month 9 is stated as fact, and the phone header \"first played 2019\" has no hedged form at all.",
+   "evidence": "Synthetic simulation (crit-numbers/sim.js; assumed 5 years of listening before the history starts). Of albums labelled FIRST PLAYED, the share already heard before the history began was 57% (300 old albums, 3 years), 69% (800 old, 3 years), 66% (800 old, 6 years) and 15% (mostly new library). The owner's real numbers are unknown.",
+   "fix": "Say FIRST PLAYED only when the album was released, or added after Navidrome's first scan, later than the history's start, and no song of it was played earlier from another release. Otherwise always SINCE AT LEAST. The header line follows the same rule. The 60-day rule is then needless for albums."
+  },
+  {
+   "severity": "blocker",
+   "problem": "The last matching step (norm/sameAlbum) merges the wrong albums and misses the right ones. sameAlbum accepts any library title that starts with the played title, and the live/remix guard knows only English. A never-played Portuguese or Spanish live album takes over the studio album's whole story.",
+   "evidence": "Real functions plus the design's rule (cases.js). \"Fado em Mim Ao Vivo\", \"(Ao Vivo)\", \"En Directo\", \"Acústico\" and \"Unplugged\" all got the studio album's 6 plays and dates; \"(Live)\" was correctly refused. Library \"Discovery\" did NOT find old plays under \"(Expanded)\", \"(Reissue)\", \"[24-96]\", \"Discovery Deluxe\" or \"(Edição Especial)\". \"(What's the Story) Morning Glory? (Remastered)\" norms to an empty string and misses its bare name. The full rule was wrong on 12 of 25 pairs.",
+   "fix": "Replace the last step with one new function. Remove a trailing bracket or \" - ...\" only if it holds an edition word (remaster, deluxe, expanded, anniversary, reissue, hi-res, edição/edición...) and no live, acoustic or re-recorded word in English, Portuguese or Spanish. Then require equality, with no prefix rule. My sketch (record.js) was wrong on 1 of the same 25 pairs, but I tuned it on that list."
+  },
+  {
+   "severity": "important",
+   "problem": "The one-line sentences ignore plays of the same songs from other releases, so the page contradicts itself. After buying a new edition of a loved album: \"New to you this month\", FIRST PLAYED December 2026, and below it \"plays from other releases since 2018\". \"Not played for 4 years\" has the same fault when another edition was played last week.",
+   "evidence": "cases.js 4b: now \"Discovery\", old plays under \"Discovery (25th Anniversary)\". Own story starts 2026-12-20; 4 other plays run from 2018-01-01 to 2025-01-01. Case 6: imported plays without an album name are counted as \"other releases\", which nobody knows to be true. The drafts used \"last 30 days\", which is not \"this month\".",
+   "fix": "Work out \"New to you\", \"Not played for\", \"Back after\" and \"Not played yet\" from all plays of the album's songs, any release or none; if own and other plays disagree, show no sentence. Use the calendar month for \"this month\". Call the separate line \"played outside this album\"."
+  },
+  {
+   "severity": "important",
+   "problem": "Month pages and Your Year match albums with different code (Match.album), so they disagree with the album page. They credit the wrong edition and list compilations the owner has as \"Also played\" (not in the library). The planned matchAlbums fix makes it worse, because it adds the wrongly matched plays together.",
+   "evidence": "Real Match.album (match.js). 40 plays of \"1989\" and 12 of \"1989 (Taylor's Version)\" became 52 on Taylor's Version. \"Lisboa\" 30 and \"Lisboa (Live)\" 5 became 35 on the live album. The compilation \"Os Melhores Fados\" (23 plays) and \"Rumours (Expanded)\" (20) landed in \"not in the library\". Cause: discover.js:139-148 compares norm() names and the album artist.",
+   "fix": "One resolver, ledger release to library album, used by album page, month page and Your Year: exact name first, then the new rule above. For a compilation accept the release name when the Catalog's album artist is Various. If two albums still fit, show the name without a link."
+  },
+  {
+   "severity": "important",
+   "problem": "Your Year and the month pages will show different numbers for the same month. Finished years stay in localStorage for ever and are never rebuilt from the ledger. Double scrobbles are dropped on stories, but no step drops them for Listens.each.",
+   "evidence": "Real Listens.year on 2,727 synthetic listens with doubles (year.js): Your Year January 231, December 238, total 2,727; without doubles 225, 233 and 2,663. After adding a late play it still answered 2,727 from the same stored copy (timemachine.js:48). Also, repeats are to be dropped by recording_msid, but the file format keeps no msid.",
+   "fix": "Drop doubles once, when the app opens the file, and let everything read that list. When the ledger is ready, Listens.year and years ignore and delete hist.*. On the server, replace the re-read window instead of merging by msid; that also removes deleted plays."
+  },
+  {
+   "severity": "important",
+   "problem": "\"Each song's own artist + title against the ledger\" counts plays several times on albums that hold a title more than once. norm() makes \"Dreams\", \"Dreams (Demo)\", \"Dreams (Live)\" and \"Dreams (Early Take)\" too similar. Deluxe editions and classical albums with repeated movement names inflate IN ALL, the best month and the columns.",
+   "evidence": "cases.js 1: 6 real plays became 18 when summed per song on a deluxe with demo and live copies; counting each play once gave 6. Case 8b: two tracks \"I. Allegro\" and two \"II. Adagio\", 2 real plays became 4.",
+   "fix": "State in the design: collect the set of matching plays, each counted once per album, never a sum over the page's songs. Add a deluxe with demos to test_round21."
+  },
+  {
+   "severity": "important",
+   "problem": "The design treats the history as unbroken from its oldest play. One stray early play, or an old import followed by silent years, switches SINCE AT LEAST off and produces false gaps: \"Not played for 13 years\" when nothing at all was recorded in between.",
+   "evidence": "hist.js: a test play on 2021-05-03 with real use from 2025-02-01 gives FIRST PLAYED for an album heard on 2025-02-02, and year columns from 2021. An import of 2010-2013 with use from 2025 gives \"Not played for 13 years\". LB accepts dates from October 2002 (facts-history), so one wrong clock is enough.",
+   "fix": "Work out the recorded stretches once: a new stretch begins after 60 or more days without any play, and stretches under about 50 plays don't count. \"Start of the history\" means the start of the stretch. No \"Not played for\" or \"Back after\" across a hole. Draw columns only for years with recorded listening."
+  },
+  {
+   "severity": "important",
+   "problem": "Two editions of one album in the library can't be told apart when the difference sits in Navidrome's version tag. LB receives only the bare name, so both pages claim all plays. The \"exact only\" rule doesn't catch it, because the exact name IS the bare name. A related miss: titles with a subtitle tag.",
+   "evidence": "Navidrome v0.64.2 source: listens carry track.Album and track.Title (agent.go), Subsonic shows FullAlbumName and FullTitle (helpers.go:206, 215). cases.js 3a: the ordinary \"Rumours\", never played, shows the deluxe's plays and dates. Case 5: page title \"Song (Theme from X)\" against LB \"Song\" is not found.",
+   "fix": "If two library albums by the artist have the same name after removing the version, show no ledger story on either, only Navidrome's own count and last date. Within an already matched release, also try a title without its last bracket."
+  },
+  {
+   "severity": "important",
+   "problem": "\"IN ALL 214 songs played\" can be smaller than the play counts printed beside the songs on the same page. The ledger lacks everything played before Navidrome was connected to LB, and plays under old tags. Then \"in all\" is false, and so is FIRST PLAYED.",
+   "evidence": "Song rows keep Navidrome's playCount (app.js:469), and today's header is their sum (app.js:1656). The listener draft used the larger of the two counts; the merged design has no rule. Whether this owner has such a period is unknown.",
+   "fix": "IN ALL = the larger of the ledger's and Navidrome's totals. If Navidrome's is larger, the ledger is proven incomplete for this album, so use SINCE AT LEAST and never \"New to you\"."
+  },
+  {
+   "severity": "minor",
+   "problem": "\"PLAYED MOST November 2021\" is often a tie, because albums are played whole. Two or three full plays in different months give equal months, and the page names one as if it meant something. \"All of it in May 2024: 11 songs played\" also reads as the whole album, when it may be one song eleven times.",
+   "evidence": "sim.js: among albums played in two or more months, the top month was tied in 43-60% (assumes 60% of listens are full 11-song runs). The app already avoids this wording on purpose: playedFrom (app.js:59-60).",
+   "fix": "Show PLAYED MOST only when one month is clearly ahead of the next, for example by half an album or more. Otherwise leave the cell out. Write \"Only in May 2024: 11 plays\"."
+  },
+  {
+   "severity": "minor",
+   "problem": "The artist page and \"First Heard This Month\" have no matching or honesty rule in the merged design. sameArtist alone is too loose, a guest credit counts as a new artist, and in the history's first months everything is \"first heard\".",
+   "evidence": "Real sameArtist says true for \"Simon & Garfunkel\"/\"Garfunkel\", \"Earth, Wind & Fire\"/\"Fire\", \"Crosby, Stills & Nash\"/\"Nash\" and \"!!!\"/\"???\" (both norm to nothing). norm(\"Queen & David Bowie\") is not \"queen\", so it would be new. The device and listener drafts had the first rule, and the listener draft left the list out for the first 60 days.",
+   "fix": "Bring both rules back: split a joint credit only when the whole is not itself an artist in the library; no \"First Heard\" in the first 60 days of a recorded stretch, nor when any part of the credit was heard before. Group MOST PLAYED ALBUM by library album, not by raw release name."
+  }
+ ],
+ "checkedRight": [
+  "Keeping LB's names untouched in the file and all rules in the app is right: each matching fault above can be fixed later without reading the history again.",
+  "Raw UTC seconds grouped in the browser's time zone is right; Listens.year already groups that way (timemachine.js:53-61), so months can agree once doubles and the old hist.* copies are dealt with.",
+  "Exact release name first is right and needed: Navidrome sends LB the plain album and title tags (agent.go, v0.64.2). Removing \" (version)\" as the second step matches how Navidrome appends it (mediafile.go appendSuffix).",
+  "Matching by each song's own artist, not the album artist, is right for compilations and guests: sameArtist('Various Artists','Radiohead') is false.",
+  "The English guard works, including for ordinary words: \"Live Through This (Deluxe)\", \"Live And Let Die (Remastered)\" and \"Demon Days (Deluxe)\" still match, while \"Lisboa (Live)\" and \"Red (Taylor's Version)\" stay apart from the originals.",
+  "Falling back to the raw text when norm() is empty is needed (÷, +, =, ( ) all become empty) and works when both sides carry the same spelling.",
+  "Saying plays from other releases separately is right: singles before the album, and old names after retagging, stay visible instead of vanishing or being added in silently.",
+  "The half-length rule for doubles does not hurt real repeats in Maré: a play is stamped when half has been heard (app.js:1275), and Repeat One gives stamps a full song apart. It mostly catches same-second doubles; one from a scrobbler that stamps the start slips through after a pause of a second or so.",
+  "Showing nothing until the read is complete is right, and after the 10,000-play fallback every story must say \"since at least\", as the design states. That should also cover the header line, \"New to you\" and \"First Heard\"."
+ ]
+}

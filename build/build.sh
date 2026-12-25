@@ -27,7 +27,7 @@ ESB=(npx --yes esbuild@0.24.0)
 # One list of the app's scripts: the one index.html loads. The service worker keeps its own two (normal and legacy);
 # a script missing there would work online and be gone without a connection, so the build stops when they differ.
 SCRIPTS=$(node -e '
-  const fs = require("fs"), list = (s) => [...s.matchAll(/\x27([a-z]+)\x27/g)].map((m) => m[1]);
+  const fs = require("fs"), list = (s) => [...s.matchAll(/\x27([a-z-]+)\x27/g)].map((m) => m[1]);
   const html = fs.readFileSync("app/index.html", "utf8"), sw = fs.readFileSync("app/sw.js", "utf8");
   const load = list(/concat\((\[[^\]]*\])/.exec(html)[1]);
   const shell = /SHELL_FILES = \[([\s\S]*?)\];/.exec(sw)[1], old = list(/\.\.\.(\[[^\]]*\])\.map/.exec(shell)[1]);

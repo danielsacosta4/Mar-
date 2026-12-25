@@ -1,0 +1,88 @@
+{
+ "problems": [
+  {
+   "severity": "blocker",
+   "problem": "The album block takes its facts only from the ListenBrainz file, so it will say things the same page contradicts. The file can be up to about 2 hours old (server hourly, app hourly). A new Qobuz album played tonight will say 'Not played yet' above rows that say '1 play'. An old favourite whose names don't match will say the same. 'Last played' gets worse than today, because the current line comes straight from Navidrome. On an older album, 'In all 214 songs played' sits under twelve rows of '4 plays'.",
+   "evidence": "DESIGN.md never uses Navidrome's own numbers in the block: its only Navidrome mentions are lines 4, 15, 30, 31, 67 and 72. design-device and design-server both had the rule (later of the two dates; 'Not played yet' only when Navidrome is also at 0) and design-listener had 'the larger count'; the merge dropped it. Today's page uses a.played and the song playCount at once (app/app.js:1656 and 1677). Rows print s.playCount (app.js:469, 477). My prototype pictures crit-pages/out/ph390-12.png and d1440.png show both numbers together.",
+   "fix": "Add one rule to the design. Per song, the count is the larger of the file's count for this album and Navidrome's. The rows print that number through the existing trackRows 'plays' option (app.js:462, 469), and the total is the sum of the rows. Last played is the later of the two dates. 'Not played yet' appears only when both are zero. If Navidrome has plays and the file has none, there is no block and the page stays as today."
+  },
+  {
+   "severity": "important",
+   "problem": "On the phone nobody can see that a name is a link, and it is easy to hit the wrong one. 1.11.0 is entirely about these links, and the design says nothing about how they look or how big they are.",
+   "evidence": "Measured in my prototype at 390 px: links have the same colour as the text and no underline (app.css: 'a { color: inherit; text-decoration: none }'; elsewhere underlines appear only on mouse hover). Each name is 16 px tall in 22 px lines, and neighbours are 5 to 8 px apart. In the header, '1979' is 38x16 px and 'Fado' 32x16 px, right under the artist link. The CLAUDE.md goal is 44 px. facts-pages' 'one row every 50 px is enough for a thumb' only holds for rows with one name.",
+   "fix": "Credits: a thin underline on every linked name, and on touch give each name its own padding (inline-block, about 10 px above and below) so lines are at least 40 px apart. Header line: year and genre are links on computers only. On touch switch them off, as the artist link in song rows already is (app.css '.touch .track .t-sub a'), because the credits offer Genre anyway; put the year link on the 'Released' row."
+  },
+  {
+   "severity": "important",
+   "problem": "The page of a producer or composer starts as an empty, wrong page and then changes. For someone who writes their own songs, 'Also Credited On' repeats their whole discography, and an album they wrote, produced and mixed appears three times.",
+   "evidence": "Drawn with a producer-only answer from getArtist (crit-pages/out/person-ph.png, person-d.png): 179 px of blank grey where the photo goes, 'ARTIST · 0 ALBUMS', a Radio button and an empty 'DISCOGRAPHY' heading. The design runs the search 'after the page is drawn' and names no picture. The filter keeps every song where the id matches, and prove-credits shows an artist's own composer credits are in contributors. The design groups by role and never excludes albums already listed.",
+   "fix": "When getArtist says 0 albums, wait for the search before drawing. Use the newest credited album's cover, or no picture band. Title the section 'Credited On' for these people. For real artists, leave out albums already in their discography. Use one grid with each album once and the roles under its title ('Composer, producer'), not one group per role."
+  },
+  {
+   "severity": "important",
+   "problem": "'Every name a link' makes many taps lead nowhere: a page with one album, the one just left. The release is called 'Names that lead somewhere'.",
+   "evidence": "facts-pages asked to link a name only when it leads to at least one other record, and design-device had that rule for labels and years. DESIGN.md 1.11 item 1 dropped both. How many of the owner's credited names appear on one album only is unknown. The information is free: the Catalog pass already receives contributors for every song (prove-credits consequences; app/collection.js:66).",
+   "fix": "While Catalog v3 is read, count albums per person, label and year, and store only the ids of people found on 2 or more albums (about 22 characters each). Link only those; the rest is plain text, also until the Catalog is ready. This also makes the underline mean something."
+  },
+  {
+   "severity": "important",
+   "problem": "Open 'All credits', tap a name, press Back: the credits are closed again, the page lands in the wrong place, and for 3 seconds it pulls the list out from under the finger.",
+   "evidence": "Tested in the prototype at 390 px. Left at scroll 2425 of a 3269 px page; after Back the page is 2985 px and sits at 2141. I moved it to 200 and 0.3 s later it was back at 2141. Cause: UI.restoreScroll retries every 100 ms for 3 s when the page is shorter than before (app/app.js:2040-2050). 'Show all' after 24 albums will do the same.",
+   "fix": "Remember for the visit which credits and 'Show all' lists were opened, and draw them open on Back. Let restoreScroll stop at the first touch or wheel. Keep one button, not two: 'All credits' opens everything and 'and 6 more' does the same."
+  },
+  {
+   "severity": "important",
+   "problem": "Three widths, two slots and a 150 ms wait are more than this block needs, and they give odd results. On a wide screen a box set hides the block far down, beside an empty coloured column. A slow start means the same album sometimes has a history and sometimes not.",
+   "evidence": "At 1920 px a 4-disc album puts the block at y=2909, while the left column is empty below the stars at y=883. The 1618 px rule assumes Side A and B stand side by side, which only happens with exactly two groups (app.js:488). The facts grid gives 1 column at 1024, 3 plus a lone 'In all' at 1440, and 6 at 1920; at 1440x900 the player bar cuts the columns. Adding the block late moved nothing on screen, in the left column at 1440 or on the phone (block at y=1456 of 844).",
+   "fix": "One rule: 981 px and wider, always under 'Your rating'; narrower, after the songs. One element, put in one place. Facts always 2 by 2. No waiting: draw it with the page when the history is in memory, otherwise add it when ready, unless its place is already on screen on a phone."
+  },
+  {
+   "severity": "important",
+   "problem": "On the iPhone the album history, the point of 1.12.0, is easy to miss. The only hint is 'first played 2019' in the header, and it does nothing when tapped.",
+   "evidence": "At 390x844 the block starts at y=1456 for a 12-song album (almost two screens down) and at y=3606 for a 4-disc album. design-listener made the hint a button that scrolls to the block; DESIGN.md kept the words and lost the button. The line does fit: 22 px, one line, with the quality badge.",
+   "fix": "On phones make 'first played 2019' a button that scrolls to 'Your history', with a thin underline and a 44 px touch area. Use scrollTop, because iOS 12 lacks scrollIntoView options. When the start is uncertain or the album was never played, leave the hint out."
+  },
+  {
+   "severity": "important",
+   "problem": "The artist page on the phone rests on a yes the owner hasn't given, and it pushes Top Songs off the first screen for artists with a short or no biography.",
+   "evidence": "Prototype at 390 px, first top song: 632 becomes 774 with a one-line biography, 470 becomes 774 with none, and 849 becomes 774 with a long one. The tab bar starts at 786, and the mini player at about 728 when music plays. The album page uses the opposite order (songs first, then history).",
+   "fix": "Phone: same order as the album page, so biography and Top Songs stay where they are and 'Your History' follows Top Songs, with the same tappable 'first played 2019' in the line above the name. Nothing the owner knows moves, and the pending question disappears."
+  },
+  {
+   "severity": "important",
+   "problem": "The question 'Read my history' leaves out what will surprise the owner, and nothing tells him when it is done. With more than 10,000 plays he gets an unexpected e-mail from ListenBrainz about an export of his data. He taps yes, opens an album, sees nothing, maybe for hours, and thinks it is broken. 'Reads once and keeps it up to date' also contradicts itself.",
+   "evidence": "DESIGN.md: 'LB e-mails the owner once' and 'Nothing is shown until the read is complete', yet the sheet text mentions neither, and no finished message is listed. The Settings line lists seven states without their words. prove-lb says to tell the listener about the e-mail beforehand. design-listener had a finished message and design-server had the e-mail sentence.",
+   "fix": "Sheet: 'Maré can show when you first played each album. For that, your server copies your listening history from ListenBrainz. Only you can see it.' Over 10,000 plays, add: 'ListenBrainz will send you one e-mail about this. That is Maré asking.' After yes: 'Reading your history. This can take a while; Maré will tell you when it is ready.' At the end, once: 'Your history is ready. Open any album.' Write the Settings sentences now, and ask before 'Stop and delete'."
+  },
+  {
+   "severity": "important",
+   "problem": "Several phrases can be misread by a Portuguese reader, or are not whole English. 'All of it in May 2024' reads as the whole album played. 'Back after 4 years' sounds like a band returning, or the Back button. 'SINCE AT LEAST' as a label has no subject. 'In all: 214 songs played' on a 12-song album reads as 214 different songs. A month page titled only 'NOVEMBER' doesn't say which year.",
+   "evidence": "DESIGN.md, 'Album page block' and 'Month page'. The month page is reached straight from an album ('Played most November 2021'), so the year matters. 'September 2021' is 387 px at the phone's title size against 358 available, so it takes two lines, which is fine; 'September' alone is 278.",
+   "fix": "'Played only in May 2024: 11 songs.' / 'You came back to it after 4 years.' / keep the label FIRST PLAYED with the value 'March 2019 or before' / label SONGS PLAYED, value '214' / 'You played one song from it, on 12 May 2024.' / month title 'November 2021' with the link 'All of 2021' above it."
+  },
+  {
+   "severity": "minor",
+   "problem": "Parts of the block repeat each other or can be false, and would not be missed. 'Not played for 4 years' repeats LAST PLAYED and nags. 'New to you this month' repeats FIRST PLAYED. The year columns repeat first / most / last, and for an album played in one year they are one bar and a row of blanks. 'In your library since' is wrong for everything Navidrome found in its first scan.",
+   "evidence": "The columns depend on how long the whole history is (3+ years), not on this album, so nearly every album gets them; they add 62 px. facts-pages: 'If the silence still lasts, LAST PLAYED says it; no nudge.' CLAUDE.md 1.5.10: the added date is when Navidrome first saw the files, and a big first month is treated as the first scan, not as buying.",
+   "fix": "Cut the first two lines and keep only 'You came back to it after 4 years', which no other fact says. Draw the columns only when this album or artist was played in 3 or more different years. Never played: just 'Not played yet.'"
+  },
+  {
+   "severity": "minor",
+   "problem": "Two cases have no answer in the design: offline and keyboard. A downloaded album opened offline uses another page with no credits and no history. Tapping a name offline throws the listener onto the Downloads page without a word. 'And 6 more' disappears when pressed, so the keyboard and screen-reader place is lost. The red focus frame is weak on the coloured header, which now gets up to five links.",
+   "evidence": "Tested: with the server away and one download, tapping a name not seen before lands on #/downloads with no message (app/extras.js:535). offlineItemView (extras.js:492-503) showed no credits, no history and no 'last played'. Focus colour: app.css ':focus-visible' uses the accent red; facts-pages finds it too weak on most album colours.",
+   "fix": "Offline: add the history block under the songs of offlineItemView, since the file is on the device, and show names as plain text while offline. After 'All credits', move focus to the first new name. Inside the coloured headers, draw the focus frame in the lettering colour."
+  }
+ ],
+ "checkedRight": [
+  "Phone header does not grow: '1979 · Fado · first played 2019' plus the quality badge stays one 22 px line at 390 px (also with 'Electronic'). A long genre wraps, but it wraps today too.",
+  "Phone: the block after the songs moves no song. The first song stays at y=716 with and without it, and the block is 184 px tall.",
+  "Computer 981 to 1617 px: nothing sits under 'Your rating', so the block there moves no song row (first row unchanged at 1024, 1300, 1440 and 1500 px).",
+  "Two columns of facts fit on 390, 375 and 320 px phones (172, 164 and 153 px wide), and English dates fit in them.",
+  "Folding the credits to 4 names and 8 rows makes the phone page shorter: 734 px became 410 px with ten composers and six instruments.",
+  "#/year/2026/10 passes the present router (everything after the name becomes the id, app/app.js:1985). View.year must split it, as the facts say, because today it would fall back to last year.",
+  "#/year/1979 is already Your Year, so a separate address (#/from/1979) for records from a year is needed.",
+  "Leaving Now Playing, the player and the menus untouched is right: the artist name there already links to the artist page.",
+  "Dates in the device's language are how Maré works today ('last played 9 de outubro de 2026' on a Portuguese phone), so the new block is consistent with that.",
+  "Not tried here: the iOS 12 copy, Safari's engine, a real screen reader and the owner's own credits. All measurements are from a prototype in Chromium with test data."
+ ]
+}

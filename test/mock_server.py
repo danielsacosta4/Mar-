@@ -548,4 +548,9 @@ def lb6(s,u):
         return s.send_json({"payload":{"range":"all_time","listening_activity":[{"time_range":"2025","listen_count":len(NAMED),"from_ts":0,"to_ts":0}]}})
     return _lb6(s,u)
 H.lb=lb6
-ThreadingHTTPServer(('127.0.0.1',int(os.environ.get('MARE_MOCK_PORT','8765'))),H).serve_forever()
+# 1.12 (test_round22, test_round23): /__story?1 = a listening history, from the server's program and from ListenBrainz (mock_story.py says what else can be asked for).
+import mock_story, signal
+PORT=int(os.environ.get('MARE_MOCK_PORT','8765'))
+mock_story.install(H,albums,songs,artists,SID,STATE,log,PORT)
+signal.signal(signal.SIGTERM,lambda *a: sys.exit(0))   # so that the real program, if it runs, ends with the mock
+ThreadingHTTPServer(('127.0.0.1',PORT),H).serve_forever()

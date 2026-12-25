@@ -493,11 +493,13 @@ function offlineItemView(main, key) {
   const it = Offline.db().items[key];
   if (!it) return false;
   const songs = it.songIds.map((id) => Offline.db().songs[id]).filter(Boolean);
+  const past = it.kind === 'album' && Past.album({ ...it, year: Catalog.album(it.id)?.[16] }, songs);   // your history with it (past.js)
   main.innerHTML = `<header class="detail"><div class="art">${artImg(it.coverArt, 600)}</div><div>
       <div class="detail-kicker">${it.kind === 'album' ? 'Album' : 'Playlist'} · Downloaded</div><h1>${esc(it.name)}</h1>
       <div class="detail-artist">${esc(it.artist || '')}</div><div class="detail-meta">${plural(songs.length, 'song')}</div>
       <div class="detail-actions"><button class="btn btn-primary" data-act="dl-play" data-key="${esc(key)}">${icon('play')}Play</button></div></div></header>
-    ${trackRows(songs, { art: it.kind !== 'album', numbers: it.kind === 'album' ? 'track' : 'index' })}`;
+    ${trackRows(songs, { art: it.kind !== 'album', numbers: it.kind === 'album' ? 'track' : 'index', plays: past?.plays })}`;
+  if (past) Past.show();
   markPlaying();
   return true;
 }
