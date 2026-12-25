@@ -225,6 +225,12 @@ say() {   # say STATE NOTE -> the line Settings shows
   printf '{"checked":"%s","installed":"%s","state":"%s","note":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${MARE_VERSION:-}" "$1" "$2" \
     > "$STATUS.tmp" 2>/dev/null && mv "$STATUS.tmp" "$STATUS" && chmod a+r "$STATUS"
 }
+# The listening history needs Python, which a job of its own installs. Until that has worked, ask for it again (no waiting).
+units=$ROOT/etc/systemd/system
+if [ -f "$units/mare-story-setup.service" ] \
+  && { [ ! -x "$ROOT/usr/bin/python3" ] || [ ! -e "$units/multi-user.target.wants/mare-story.service" ]; }; then
+  systemctl start --no-block mare-story-setup.service >/dev/null 2>&1
+fi
 [ "${MARE_AUTOUPDATE:-1}" = 1 ] || { say off "Automatic updates are switched off"; exit 0; }
 [ -z "${MARE_PIN:-}" ] || { say pinned "Kept on this version on purpose"; exit 0; }
 latest=$(curl -fsSL -m 30 "$RAW/app/sw.js" 2>/dev/null | grep -o "VERSION = '[^']*'" | head -1 | cut -d"'" -f2)
@@ -288,6 +294,93 @@ install_geo_local() {
   if [[ -s $root/etc/mare-navidrome ]] && { [[ -n $root ]] || command -v python3 >/dev/null 2>&1; }; then
     systemctl enable -q --now mare-geo.timer >/dev/null 2>&1 || true
   else systemctl disable -q --now mare-geo.timer >/dev/null 2>&1 || true; fi
+}
+# ---- Listening history (1.11.1): /usr/local/bin/mare-story (build/mare-story.py, put in here by build.sh), a program
+# that keeps running as the user "mare" and answers /story/*. The music comes first: an update never waits for anything
+# here and never fails because of it, and when the container's memory runs out this program is the first to be stopped.
+story_script() {
+  cat <<'MARE_STORY_PY'
+__STORY_SCRIPT__
+MARE_STORY_PY
+}
+story_service() {
+  cat <<'EOF'
+[Unit]
+Description=Maré: keeps the listening history and answers the app
+ConditionPathExists=/usr/bin/python3
+# Without this systemd gives up for good after five failures in a row.
+StartLimitIntervalSec=0
+
+[Service]
+User=mare
+ExecStart=/usr/bin/python3 -I /usr/local/bin/mare-story
+Restart=always
+RestartSec=30s
+TimeoutStopSec=10s
+StateDirectory=mare/story
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+# Behind the web server for the processor, stopped before it when memory runs out, and never above this much.
+Nice=10
+OOMScoreAdjust=500
+MemoryMax=160M
+# No memory dump after a crash: a sign-in or the ListenBrainz token could be in it.
+LimitCORE=0
+Environment=MALLOC_ARENA_MAX=2
+# What it prints (only errors) is kept, systemd's own "started / stopped" is not. The journal takes about this many lines an
+# hour from it and drops the rest (two or three times as many while the disk has room).
+SyslogLevel=notice
+LogLevelMax=notice
+LogRateLimitIntervalSec=1h
+LogRateLimitBurst=50
+
+[Install]
+WantedBy=multi-user.target
+EOF
+}
+story_setup() {
+  cat <<'EOF'
+#!/bin/sh
+# Maré: Python for the listening history, then switches the history on. Written by mare.sh, started by mare.sh and by
+# mare-update (every hour until it has worked once); nobody waits for it.
+export DEBIAN_FRONTEND=noninteractive
+python=${MARE_ROOT:-}/usr/bin/python3
+ready() { "$python" -I -c 'import http.server, sqlite3, ssl, zipfile' 2>/dev/null; }
+later() { echo "<4>$1 The next hourly check tries again."; exit 1; }
+# A package installation that was cut off (a restart, the time limit) blocks every later one until this has run. "confold":
+# never stop to ask whether Maré's own Caddyfile may stay.
+keep="--force-confdef --force-confold"
+dpkg $keep --configure -a >/dev/null
+if ! ready; then
+  [ "$(df -m --output=avail / | tail -n 1)" -lt 150 ] && later "Less than 150 MB free, so Python was not installed."
+  apt="apt-get -qq -o DPkg::Lock::Timeout=600 -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30"
+  $apt update            # says "done" even without internet: only the last check counts
+  $apt install -y --no-install-recommends -o "DPkg::Options::=--force-confdef" -o "DPkg::Options::=--force-confold" python3 >/dev/null
+  apt-get clean
+fi
+ready || later "Python is not there yet (no internet, or another installation is running)."
+systemctl enable -q mare-story.service
+systemctl start --no-block mare-story.service
+EOF
+}
+story_setup_service() {
+  printf '%s\n' '[Unit]' 'Description=Maré: Python for the listening history' '' \
+    '[Service]' 'Type=oneshot' 'ExecStart=/usr/local/bin/mare-story-setup' 'TimeoutStartSec=30min' 'Nice=10' 'OOMScoreAdjust=500'
+}
+# Inside the container (or a test root). The user "mare" is there by now (install_geo_local / push_geo).
+install_story_local() {
+  local root=${MARE_ROOT:-} units changed=0
+  units=$root/etc/systemd/system
+  mkdir -p "$root/usr/local/bin" "$units"
+  story_script | put "$root/usr/local/bin/mare-story" 755 && changed=1
+  story_service | put "$units/mare-story.service" 644 && changed=1
+  story_setup | put "$root/usr/local/bin/mare-story-setup" 755
+  story_setup_service | put "$units/mare-story-setup.service" 644
+  systemctl daemon-reload >/dev/null 2>&1
+  if [[ ! -x $root/usr/bin/python3 || ! -e $units/multi-user.target.wants/mare-story.service ]]; then
+    systemctl start --no-block mare-story-setup.service >/dev/null 2>&1
+  elif ((changed)); then systemctl restart --no-block mare-story.service >/dev/null 2>&1; fi
 }
 install_updater_local() {   # install_updater_local AUTOUPDATE
   local root=${MARE_ROOT:-}
@@ -357,12 +450,13 @@ apply_local() {
     refuse "Version $new did not start here and was undone. Waiting for the next release."
   fi
 
-  write_conf "$nav" "$new" "$pin" "$auto" | put "$conf" 644 || true
+  write_conf "$nav" "$new" "$pin" "$auto" | put "$conf" 644 || true     # the history program may read it at any moment
   rm -rf "$www/mare.old" "$cf.old" "$root/var/lib/mare/failed"
   install_updater_local "$auto"
   install_geo_local
   status "$new" updated "Updated from ${was:-an earlier version}"
   echo "mare-update: installed $new (was ${was:-?})"
+  install_story_local || true     # last, when the update is already done and reported
 }
 
 # Host side: put the updater into the container and let it report straight away.
@@ -426,13 +520,22 @@ push_geo() {   # push_geo CTID: the job's files, a login just given (if any), Py
     systemctl daemon-reload >/dev/null 2>&1 || true
     if [ -s /etc/mare-navidrome ]; then
       chown mare: /etc/mare-navidrome 2>/dev/null || true; chmod 600 /etc/mare-navidrome
-      command -v python3 >/dev/null 2>&1 || { export DEBIAN_FRONTEND=noninteractive; apt-get update -qq >/dev/null 2>&1; apt-get install -y -qq python3 >/dev/null 2>&1 || true; }
+      # (mare-story-setup may be installing the very same thing: wait for it instead of giving up)
+      command -v python3 >/dev/null 2>&1 || { export DEBIAN_FRONTEND=noninteractive; apt-get update -qq >/dev/null 2>&1; apt-get install -y -qq -o DPkg::Lock::Timeout=600 python3 >/dev/null 2>&1 || true; }
       if command -v python3 >/dev/null 2>&1; then
         systemctl enable -q --now mare-geo.timer >/dev/null 2>&1 || true
         systemctl start --no-block mare-geo.service >/dev/null 2>&1 || true
       fi
     else systemctl disable -q --now mare-geo.timer >/dev/null 2>&1 || true; fi'
   rm -rf "$tmp"
+}
+push_story() {   # push_story CTID: the same steps as the container's own update, as a small script run in the container
+  local tmp in=/var/lib/mare/story-install
+  tmp=$(mktemp)
+  { declare -f put story_script story_service story_setup story_setup_service install_story_local
+    echo "install_story_local; rm -f $in"; } >"$tmp"
+  pct push "$1" "$tmp" "$in" && pct exec "$1" -- bash "$in"
+  rm -f "$tmp"
 }
 geo_line() {
   if [[ -n $GEO_USER ]]; then echo "by this server, as Navidrome user \"$GEO_USER\"; the first pass takes a second per artist"
@@ -543,6 +646,7 @@ if [[ -n $EXISTING ]]; then
     push_app "$EXISTING" "$NAV"
     push_updater "$EXISTING"
     push_geo "$EXISTING"
+    push_story "$EXISTING" || true
     ok "Maré v$APP_VERSION installed"
     ok "Updates: $(updates_line)"
     ok "Globe lookups: $(geo_line)"
@@ -630,6 +734,7 @@ step "Checking"
 if check_navidrome "$CTID" "$NAV"; then ok "Navidrome answers at $NAV"; ask_geo_login "$CTID" "$NAV"
 else warn "Navidrome didn't answer at $NAV — the app will load, but sign-in will fail until it does. Run the script again to change the address."; fi
 push_geo "$CTID"
+push_story "$CTID" || true
 
 IP=""
 for _ in $(seq 1 10); do IP=$(ct_ip "$CTID"); [[ -n $IP ]] && break; sleep 2; done

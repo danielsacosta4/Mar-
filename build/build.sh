@@ -45,11 +45,18 @@ for f in app/legacy/*.js app/legacy-polyfills.js app/sw.js app/globe-lib.js app/
 done
 grep -q 'cqw\|clamp(\|aspect-ratio: 1;$' app/legacy/app.css && grep -n 'cqw\|clamp(' app/legacy/app.css | head -3 | sed 's/^/note (legacy css, has a stand-in): /' >&2 || true
 grep -q "var MARE_V = '$VER'" app/index.html || { echo "app/index.html: set MARE_V to '$VER' in the loader" >&2; exit 1; }
-# The globe's server job (build/mare-geo.py) travels inside the installer: the container's own update writes it out again.
-python3 -c "import ast,sys; ast.parse(open('build/mare-geo.py').read())" || { echo "build/mare-geo.py doesn't parse" >&2; exit 1; }
-! grep -q '^MARE_GEO_PY$' build/mare-geo.py || { echo "build/mare-geo.py contains the line that ends it inside mare.sh" >&2; exit 1; }
-sed "s/__VERSION__/$VER/" build/mare.sh.in | sed -e '/^__GEO_SCRIPT__$/{r build/mare-geo.py' -e 'd}' > mare.sh
-! grep -q '^__GEO_SCRIPT__$' mare.sh || { echo "mare.sh: the globe job was not put in" >&2; exit 1; }
+# The two programs for the server (the globe's lookups and the listening history) travel inside the installer: the
+# container's own update writes them out again. 3.9 = the oldest Python they have to run on.
+for n in geo story; do
+  python3 -c "import ast, sys; ast.parse(open(sys.argv[1], encoding='utf-8').read(), feature_version=(3, 9))" build/mare-$n.py \
+    || { echo "build/mare-$n.py is missing or doesn't parse" >&2; exit 1; }
+  ! grep -q "^MARE_${n^^}_PY$" build/mare-$n.py || { echo "build/mare-$n.py contains the line that ends it inside mare.sh" >&2; exit 1; }
+done
+sed "s/__VERSION__/$VER/" build/mare.sh.in | sed -e '/^__GEO_SCRIPT__$/{r build/mare-geo.py' -e 'd}' \
+  -e '/^__STORY_SCRIPT__$/{r build/mare-story.py' -e 'd}' > mare.sh
+! grep -Eq '^__(GEO|STORY)_SCRIPT__$' mare.sh || { echo "mare.sh: a server program was not put in" >&2; exit 1; }
+# The host command hands the whole file to bash as one argument, and Linux allows 128 KB for one.
+[[ $(wc -c < mare.sh) -lt 125000 ]] || { echo "mare.sh is too big for the host command (128 KB at most)" >&2; exit 1; }
 chmod +x mare.sh
 bash -n mare.sh
 echo "Built mare.sh v$VER ($(wc -c < mare.sh) bytes)"
