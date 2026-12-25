@@ -18,6 +18,9 @@ css += """
 .np-art { width: min(70vw, 34vh); height: min(70vw, 34vh); transform: translate(-7px, -7px); }
 .np.is-paused .np-art { transform: translate(-7px, -7px) scale(.9); }
 @media (min-width: 1001px) { .np-art { width: min(38vw, 56vh); height: min(38vw, 56vh); } }
+/* No space between the items of a row or column (flex gap came in iOS 14.5). */
+#artist-credits .disco-count { margin-left: 12px; }
+.profile.no-photo .detail-kicker { margin-bottom: 8px; }
 /* The player strip's softer colours were mixed with color-mix(). */
 .player { --ink-2: rgba(235, 233, 228, .62); --line: rgba(235, 233, 228, .22); }
 """

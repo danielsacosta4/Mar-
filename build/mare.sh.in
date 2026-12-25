@@ -24,8 +24,9 @@ unset LANGUAGE
 MARE_VERSION="__VERSION__"
 TAG="mare"
 # Where the app comes from: the repository as a tarball (override for testing).
-# To go back to an earlier release, set MARE_REF to that release's commit (listed with every release):
-#   MARE_REF=<commit> bash -c "$(curl -fsSL https://raw.githubusercontent.com/danielsacosta4/Mar-/main/mare.sh)"
+# To go back to an earlier release, use that release's commit (listed with every release) in both places: this script
+# writes the web server's settings, so they come back only with the script of that release.
+#   MARE_REF=<commit> bash -c "$(curl -fsSL https://raw.githubusercontent.com/danielsacosta4/Mar-/<commit>/mare.sh)"
 # Installing a chosen release also PINS it: the container then stops updating itself until this command is run plainly.
 MARE_PIN=${MARE_REF:-}
 MARE_REF=${MARE_REF:-refs/heads/main}
@@ -81,6 +82,10 @@ fetch_app() {   # fetch_app DIR -> the app's files in DIR, APP_VERSION set
   APP_VERSION=${APP_VERSION:-$MARE_VERSION}
 }
 
+# Caddy waits for open streams before it stops (5 s by default, in which nothing else is answered). Told to quit first,
+# it is back within a few hundredths of a second, and the song that was playing carries on.
+restart_caddy() { systemctl kill -s QUIT caddy >/dev/null 2>&1 || true; systemctl restart caddy || true; }
+
 caddyfile() {   # caddyfile NAVIDROME_URL
   local url=${1%/} scheme hostport base rewrite="" tls=""
   scheme=$(sed -E 's#^(https?)://.*#\1#' <<<"$url")
@@ -92,6 +97,25 @@ caddyfile() {   # caddyfile NAVIDROME_URL
 # Maré — written by mare.sh; re-running the script rewrites this file.
 {
 	admin off
+	# A restart waits for the song being streamed; one second is enough, the player picks it up again where it was.
+	grace_period 1s
+	# When Navidrome is down, Caddy notes every call it couldn't pass on, and the address of a Navidrome call carries its
+	# sign-in. The container's log gets the beginning of the address without the part after the "?", and none of the headers.
+	log default {
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp "(?s)^([^?#%]{0,100}).*$" "\$1"
+				request>host regexp "(?s)^(.{0,100}).*$" "\$1"
+				request>headers delete
+			}
+		}
+	}
+	# Room for saving a playlist of several thousand songs in one call; the default (1 MB) would let a few dozen odd calls
+	# take most of a small container's memory.
+	servers {
+		max_header_size 256KB
+	}
 }
 
 :80 {
@@ -113,7 +137,7 @@ caddyfile() {   # caddyfile NAVIDROME_URL
 		rewrite * /ws/2{uri}
 		reverse_proxy https://musicbrainz.org {
 			header_up Host musicbrainz.org
-			header_up User-Agent "Mare/${MARE_VERSION%.*} ( https://github.com/danielsacosta4/Mar- )"
+			header_up User-Agent "Mare/1 ( https://github.com/danielsacosta4/Mar- )"
 			header_up -X-Forwarded-For
 			header_up -X-Real-IP
 		}
@@ -124,7 +148,7 @@ caddyfile() {   # caddyfile NAVIDROME_URL
 		rewrite * /oauth2{uri}
 		reverse_proxy https://musicbrainz.org {
 			header_up Host musicbrainz.org
-			header_up User-Agent "Mare/${MARE_VERSION%.*} ( https://github.com/danielsacosta4/Mar- )"
+			header_up User-Agent "Mare/1 ( https://github.com/danielsacosta4/Mar- )"
 			header_up -X-Forwarded-For
 			header_up -X-Real-IP
 		}
@@ -147,6 +171,15 @@ caddyfile() {   # caddyfile NAVIDROME_URL
 		file_server
 	}
 
+	# The listening history kept by this container (mare-story, a program of its own on a local port). It checks the
+	# Navidrome sign-in itself. Without it (or while it is away) this answers 502, which the app reads as "not there".
+	handle /story/* {
+		reverse_proxy 127.0.0.1:7345 {
+			header_up -X-Forwarded-For
+			header_up -X-Real-IP
+		}
+	}
+
 	# The app.
 	handle {
 		root * /var/www/mare
@@ -159,6 +192,14 @@ caddyfile() {   # caddyfile NAVIDROME_URL
 	}
 }
 EOF
+}
+
+# put FILE MODE: takes the new contents on stdin; true only when that changed the file. Written beside it and moved into
+# place, so there is never half a file (full disk, power cut), and a script that is running keeps the copy it started with.
+# (Bash reads a script as it goes: an updater overwritten by a longer one while it ran installed the release twice.)
+put() {
+  if cat >"$1.new" && [[ -s $1.new ]] && ! cmp -s "$1.new" "$1" && chmod "$2" "$1.new" && mv -f "$1.new" "$1"; then return 0; fi
+  rm -f "$1.new"; return 1
 }
 
 write_conf() {   # write_conf NAVIDROME VERSION PIN AUTOUPDATE
@@ -251,7 +292,7 @@ install_geo_local() {
 install_updater_local() {   # install_updater_local AUTOUPDATE
   local root=${MARE_ROOT:-}
   mkdir -p "$root/usr/local/bin" "$root/etc/systemd/system" "$root/var/lib/mare"
-  updater_script >"$root/usr/local/bin/mare-update"; chmod 755 "$root/usr/local/bin/mare-update"
+  updater_script | put "$root/usr/local/bin/mare-update" 755 || true     # it is running right now
   updater_service >"$root/etc/systemd/system/mare-update.service"
   updater_timer >"$root/etc/systemd/system/mare-update.timer"
   systemctl daemon-reload >/dev/null 2>&1 || true
@@ -278,18 +319,31 @@ apply_local() {
     mkdir -p "$root/var/lib/mare"; printf '%s\n' "$new" >"$root/var/lib/mare/failed"
     status "$was" failed "$1"; echo "mare-update: $1" >&2; exit 1
   }
+  noroom() {   # nothing was changed yet: the next hourly check tries again
+    rm -rf "$www/mare.new" "$cf.new" "$cf.old"
+    status "$was" failed "There was not enough room on the container's disk for version $new. Trying again in an hour." || true
+    echo "mare-update: no room for $new" >&2; exit 1
+  }
+  # An update that was cut off half way (a power cut) has left the version it set aside: that one comes back first.
+  if [[ -d $www/mare.old ]] && ! grep -q "MARE_VERSION = '$was'" "$www/mare/app.js" 2>/dev/null; then
+    [[ ! -s $cf.old ]] || { mv -f "$cf.old" "$cf"; restart_caddy; }
+    rm -rf "$www/mare"; mv "$www/mare.old" "$www/mare"
+  fi
   [[ -n $new && -n $nav ]] || refuse "Version ${new:-?} could not be read; it was not installed."
 
-  rm -rf "$www/mare.new" "$www/mare.old"; mkdir -p "$www/mare.new"
-  cp -a "$src/app/." "$www/mare.new/" && chmod -R a+rX "$www/mare.new" || { rm -rf "$www/mare.new"; refuse "Version $new could not be copied; it was not installed."; }
-  caddyfile "$nav" >"$cf.new"
+  rm -rf "$www/mare.new" "$www/mare.old" "$cf.old"
+  mkdir -p "$www/mare.new" && cp -a "$src/app/." "$www/mare.new/" && chmod -R a+rX "$www/mare.new" || noroom
+  caddyfile "$nav" >"$cf.new" || noroom
   if ! caddy validate --config "$cf.new" --adapter caddyfile >/dev/null 2>&1; then
     rm -rf "$www/mare.new" "$cf.new"; refuse "Version $new has a server configuration this container rejects; it was not installed."
   fi
   cmp -s "$cf.new" "$cf" || changed=1
+  if ((changed)); then cp -p "$cf" "$cf.old" || noroom; fi
+  # Onto the disk before anything points to it: after a power cut the settings said "installed" and every file was empty.
+  sync -f "$www/mare.new" "$cf.new" 2>/dev/null || sync
 
   mv "$www/mare" "$www/mare.old" && mv "$www/mare.new" "$www/mare"
-  if ((changed)); then cp -p "$cf" "$cf.old"; mv "$cf.new" "$cf"; systemctl restart caddy || true; else rm -f "$cf.new"; fi
+  if ((changed)); then mv "$cf.new" "$cf"; restart_caddy; else rm -f "$cf.new"; fi
   for _ in $(seq 1 10); do
     # Read the whole file first: "curl | grep -q" stops reading at the version line, curl then reports a failed write,
     # and with a big enough app.js a healthy release was undone (1.10.0 passed 7 times in 10, 1.10.1 never).
@@ -298,12 +352,12 @@ apply_local() {
     sleep "${MARE_HEALTH_WAIT:-2}"
   done
   if ((!okh)); then   # put everything back
+    if ((changed)); then mv "$cf.old" "$cf"; restart_caddy; fi     # the music first
     rm -rf "$www/mare"; mv "$www/mare.old" "$www/mare"
-    if ((changed)); then mv "$cf.old" "$cf"; systemctl restart caddy || true; fi
     refuse "Version $new did not start here and was undone. Waiting for the next release."
   fi
 
-  write_conf "$nav" "$new" "$pin" "$auto" >"$conf"
+  write_conf "$nav" "$new" "$pin" "$auto" | put "$conf" 644 || true
   rm -rf "$www/mare.old" "$cf.old" "$root/var/lib/mare/failed"
   install_updater_local "$auto"
   install_geo_local

@@ -16,6 +16,9 @@ appv() { grep -o "MARE_VERSION = '[^']*'" "$R/var/www/mare/app.js" | cut -d"'" -
 mkdir -p "$BIN" "$G/raw/app" "$R/etc/caddy" "$R/var/www/mare"
 printf '#!/bin/bash\necho "caddy $*" >> %q\n[[ -f %q ]] && exit 1\nexit 0\n' "$T/calls.log" "$T/caddy-rejects" > "$BIN/caddy"
 printf '#!/bin/bash\necho "systemctl $*" >> %q\nexit 0\n' "$T/calls.log" > "$BIN/systemctl"
+# sync notes which version is in place while it runs; cp fails while "$T/full" is there (a full disk)
+printf '#!/bin/bash\necho "sync $* | $(grep -o "MARE_VERSION = [^;]*" %q)" >> %q\n' "$R/var/www/mare/app.js" "$T/calls.log" > "$BIN/sync"
+printf '#!/bin/bash\n[[ -f %q ]] && { echo "cp: No space left on device" >&2; exit 1; }\nexec /bin/cp "$@"\n' "$T/full" > "$BIN/cp"
 chmod +x "$BIN"/*; export PATH="$BIN:$PATH"
 
 # --- a release = this repository's app + mare.sh, at a given version number
@@ -106,6 +109,20 @@ sed -i '/^MARE_PIN=/d' "$R/etc/mare.conf"; printf 'MARE_AUTOUPDATE=0\n' >> "$R/e
 check "switched off: stays on 5.0.5, status says off" '[[ $(appv) == 5.0.5 && $(state) == off ]]'
 sed -i '/^MARE_AUTOUPDATE=/d' "$R/etc/mare.conf"; bash "$UPD" >/dev/null 2>&1
 check "switched back on: installs 5.0.6" '[[ $(appv) == 5.0.6 && $(state) == updated ]]'
+
+echo "== 6. cut off half way, and a full disk"
+check "the new files are on the disk before anything points to them" 'grep "^sync -f .*/mare.new " "$T/calls.log" | tail -1 | grep -q "5.0.5"'
+W=$R/var/www; C=$R/etc/caddy/Caddyfile; good=$(md5sum < "$C")
+release 5.0.7; mv "$W/mare" "$W/mare.old"; bash "$UPD" >/dev/null 2>&1        # between the two renames: no app folder at all
+check "stopped between the two renames: the next check installs 5.0.7" '[[ $(appv) == 5.0.7 && $(conf MARE_VERSION) == 5.0.7 && $(state) == updated && ! -e $W/mare.old ]]'
+# While a release was being tried whose settings are accepted but don't start: the old settings and the old app lie aside.
+release 5.0.8; cp -a "$W/mare" "$W/mare.old"; sed -i "s/MARE_VERSION = '[^']*'/MARE_VERSION = '5.0.8'/" "$W/mare/app.js"; mv "$C" "$C.old"; echo 'does not start' > "$C"
+n=$(grep -c "systemctl restart caddy" "$T/calls.log"); MARE_HEALTH_URL=http://127.0.0.1:9/app.js bash "$UPD" >/dev/null 2>&1
+check "stopped while a bad release was being tried: the version before is back, with its settings and a restart" '[[ $(appv) == 5.0.7 && $(md5sum < "$C") == "$good" && $(state) == failed && ! -e $C.old ]] && (( $(grep -c "systemctl restart caddy" "$T/calls.log") > n ))'
+release 5.0.9; touch "$T/full"; bash "$UPD" >/dev/null 2>&1
+check "no room on the disk: nothing changes, and Settings says why" '[[ $(appv) == 5.0.7 && $(state) == failed ]] && grep -q "not enough room" "$W/mare/update.json"'
+rm -f "$T/full"; bash "$UPD" >/dev/null 2>&1
+check "with room again the same release is tried again" '[[ $(appv) == 5.0.9 && $(state) == updated ]]'
 
 echo "RESULT: $([[ $FAIL == 0 ]] && echo OK || echo PROBLEMS)"
 exit $FAIL

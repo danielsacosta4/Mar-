@@ -44,48 +44,163 @@ const fromCatalog = (list) => list.map((s) => {
   return live && "isDir" in live ? live : register([s])[0];
 });
 const playsKnown = (s) => ({ ...Object.fromEntries(RATED_KEEP.filter((k) => s[k] != null).map((k) => [k, s[k]])), playCount: s.playCount || 0 });
+const onTwo = () => {
+  const first = /* @__PURE__ */ new Map(), many = /* @__PURE__ */ new Map();
+  return { many, add(key, album, name) {
+    const a = first.get(key);
+    if (a === void 0) first.set(key, album);
+    else if (a !== album && !many.has(key)) many.set(key, name);
+  } };
+};
+const emptyName = (n) => typeof Names === "undefined" ? !n || /^(n\/?a|none|unknown)$/i.test(n) : !n || Names.plain(n);
+const findable = (n) => typeof Names === "undefined" || !!Names.words(n);
+const nameKey = (n) => String(n || "").trim().toLowerCase();
 const Catalog = {
   data: null,
+  // { v: 3, at, scan, songs, albums: { id: [see build] }, rated: [song], labels: [name], people: [id], genres: [name] }
   building: null,
   progress: null,
   // { done, total } while reading
+  late: [],
+  // ratings given while reading
+  // v 2 (before 1.11) lacks only the names: it stays in use until the library has been read again.
   load() {
     if (!this.data) {
       const d = store.get("catalog");
-      this.data = d && d.v === 2 ? d : null;
+      this.data = d && (d.v === 2 || d.v === 3) ? d : null;
     }
     return this.data;
   },
   save() {
-    store.set("catalog", this.data);
+    return store.set("catalog", this.data);
   },
   album(id) {
     var _a;
     return ((_a = this.load()) == null ? void 0 : _a.albums[id]) || null;
   },
-  // Read again when Navidrome's last scan changed, or once a week.
+  // Read again when Navidrome's last scan changed, or once a week. Only a whole read replaces what load() gives: one that
+  // fails half way (or a page that is closed) changes nothing, and the next start tries again.
   async ensure() {
     if (this.building) return this.building;
     const st = await API.call("getScanStatus").then((r) => r.scanStatus || {}).catch(() => null);
     const d = this.load();
     if (st == null ? void 0 : st.scanning) return d;
-    const stale = !d || st && st.lastScan && st.lastScan !== d.scan || Date.now() - d.at > 7 * 24 * HOUR;
+    const stale = !d || d.v < 3 || st && st.lastScan && st.lastScan !== d.scan || Date.now() - d.at > 7 * 24 * HOUR;
     return stale ? this.build(st) : d;
   },
+  /* ---------- names that lead somewhere: true only for two albums or more, nothing at all before v 3 is there ---------- */
+  named() {
+    var _a;
+    return ((_a = this.load()) == null ? void 0 : _a.v) === 3;
+  },
+  person(id) {
+    var _a;
+    return !!((_a = this.index()) == null ? void 0 : _a.people.has(id));
+  },
+  genre(name) {
+    var _a;
+    return !!((_a = this.index()) == null ? void 0 : _a.genres.has(nameKey(name)));
+  },
+  labelCount(name) {
+    var _a, _b;
+    return ((_b = (_a = this.index()) == null ? void 0 : _a.labels.get(nameKey(name))) == null ? void 0 : _b.length) || 0;
+  },
+  yearCount(y) {
+    var _a, _b;
+    return ((_b = (_a = this.index()) == null ? void 0 : _a.years.get(+y)) == null ? void 0 : _b.length) || 0;
+  },
+  byLabel(name) {
+    var _a;
+    return this.list((_a = this.index()) == null ? void 0 : _a.labels.get(nameKey(name)));
+  },
+  // The year each album shows. (Navidrome's own list by year goes by the file's date: a remaster of 1975 is under 2015.)
+  byYear(from, to = from) {
+    var _a;
+    const ids = [];
+    (_a = this.index()) == null ? void 0 : _a.years.forEach((l, y) => {
+      if (y >= +from && y <= +to) ids.push(...l);
+    });
+    return this.list(ids);
+  },
+  // Newest first, then by artist and name.
+  list(ids = []) {
+    const { albums } = this.data || {};
+    return ids.map((id) => {
+      const a = albums[id];
+      return { id, name: a[0], artist: a[1], coverArt: a[2], year: a[16] };
+    }).sort((x, y) => y.year - x.year || x.artist.localeCompare(y.artist) || x.name.localeCompare(y.name));
+  },
+  // Worked out once for each catalog: an album page asks about every name on it.
+  index() {
+    var _a;
+    if (!this.named()) return null;
+    const d = this.data;
+    if (((_a = this.ix) == null ? void 0 : _a.of) !== d) {
+      const years = /* @__PURE__ */ new Map(), labels = /* @__PURE__ */ new Map(), names = d.labels.map(nameKey);
+      const put = (map, k, id) => {
+        const l = map.get(k);
+        if (!l) map.set(k, [id]);
+        else if (l[l.length - 1] !== id) l.push(id);
+      };
+      for (const [id, a] of Object.entries(d.albums)) {
+        if (a[16]) put(years, a[16], id);
+        for (const n of a[17]) put(labels, names[n], id);
+      }
+      this.ix = { of: d, years, labels, people: new Set(d.people), genres: new Set(d.genres.map(nameKey)) };
+    }
+    return this.ix;
+  },
   build(st) {
+    if (this.building) return this.building;
+    this.late = [];
     this.building = (async () => {
-      var _a, _b, _c;
+      var _a, _b, _c, _d;
       const albums = {}, rated = [];
       const size = 500;
-      let offset = 0, total = 0;
+      let offset = 0, total = 0, albumOffset = 0, albumCount = size;
+      const labels = /* @__PURE__ */ new Map(), facts = /* @__PURE__ */ new Map();
+      const people = onTwo(), genres = onTwo(), owners = /* @__PURE__ */ new Set();
+      const met = (p, id) => {
+        if (p && p.id) people.add(p.id, id, p.name || "");
+      };
+      const own = (p, id) => {
+        if (p && p.id) {
+          met(p, id);
+          owners.add(p.id);
+        }
+      };
+      const kind = (name, id) => {
+        if (name) genres.add(nameKey(name), id, name);
+      };
+      const readAlbum = (al) => {
+        const nums = [];
+        for (const { name } of al.recordLabels || []) {
+          const n = String(name || "").trim();
+          if (!labels.has(n)) {
+            if (emptyName(n)) continue;
+            labels.set(n, labels.size);
+          }
+          if (!nums.includes(labels.get(n))) nums.push(labels.get(n));
+        }
+        facts.set(al.id, [+al.year || 0, nums, al.coverArt]);
+        for (const p of al.artists || []) own(p, al.id);
+        own({ id: al.artistId, name: al.artist }, al.id);
+        for (const g of al.genres || []) kind(g.name, al.id);
+        kind(al.genre, al.id);
+      };
       this.progress = { done: 0, total: (st == null ? void 0 : st.count) || 0 };
       (_a = UI.collectionTick) == null ? void 0 : _a.call(UI);
       for (; ; ) {
-        const r = await API.call("search3", { query: "", songCount: size, songOffset: offset, albumCount: 0, artistCount: 0 });
-        const songs = ((_b = r.searchResult3) == null ? void 0 : _b.song) || [];
+        const r = await API.call("search3", { query: "", songCount: size, songOffset: offset, albumCount, ...albumCount ? { albumOffset } : {}, artistCount: 0 });
+        const songs = ((_b = r.searchResult3) == null ? void 0 : _b.song) || [], more = ((_c = r.searchResult3) == null ? void 0 : _c.album) || [];
+        if (albumCount) {
+          more.forEach(readAlbum);
+          albumOffset += more.length;
+          if (more.length < size) albumCount = 0;
+        }
         for (const s of songs) {
           if (!s.albumId) continue;
-          const a = albums[s.albumId] || (albums[s.albumId] = [s.album || "", s.displayAlbumArtist || s.artist || "", s.coverArt || s.albumId, "", 99, 0, 1e9, 0, 0, 0, 0, 0, 0, 0, 0, ""]);
+          const a = albums[s.albumId] || (albums[s.albumId] = [s.album || "", s.displayAlbumArtist || s.artist || "", s.coverArt || s.albumId, "", 99, 0, 1e9, 0, 0, 0, 0, 0, 0, 0, 0, "", 0, []]);
           const fmt = String(s.suffix || "").toUpperCase();
           if (fmt && !a[3].split("/").includes(fmt)) a[3] = a[3] ? a[3] + "/" + fmt : fmt;
           if (s.bitDepth) {
@@ -108,18 +223,34 @@ const Catalog = {
           if (hasGain(s)) a[12]++;
           if (!isLossless(s)) a[13]++;
           if (s.userRating) rated.push(playsKnown(s));
+          if (s.year > a[16]) a[16] = s.year;
+          for (const c of s.contributors || []) met(c.artist, s.albumId);
+          for (const p of s.artists || []) met(p, s.albumId);
+          for (const p of s.albumArtists || []) own(p, s.albumId);
+          if (!s.artists) met({ id: s.artistId, name: s.artist }, s.albumId);
+          for (const g of s.genres || []) kind(g.name, s.albumId);
+          kind(s.genre, s.albumId);
         }
         total += songs.length;
         offset += songs.length;
         this.progress = { done: total, total: Math.max(total, (st == null ? void 0 : st.count) || 0) };
-        (_c = UI.collectionTick) == null ? void 0 : _c.call(UI);
+        (_d = UI.collectionTick) == null ? void 0 : _d.call(UI);
         if (songs.length < size) break;
       }
-      for (const a of Object.values(albums)) {
+      for (const [id, a] of Object.entries(albums)) {
         if (a[4] === 99) a[4] = 0;
         if (a[6] === 1e9) a[6] = 0;
+        const f = facts.get(id);
+        if (f) {
+          a[16] = f[0];
+          a[17] = f[1];
+          if (f[2]) a[2] = f[2];
+        }
       }
-      this.data = { v: 2, at: Date.now(), scan: (st == null ? void 0 : st.lastScan) || "", songs: total, albums, rated };
+      const ids = [...people.many].filter(([id, name]) => owners.has(id) || findable(name)).map(([id]) => id);
+      this.data = { v: 3, at: Date.now(), scan: (st == null ? void 0 : st.lastScan) || "", songs: total, albums, rated, labels: [...labels.keys()], people: ids, genres: [...genres.many.values()] };
+      for (const [s, n] of this.late) this.rate(s, n);
+      await sleep(0);
       this.save();
       return this.data;
     })().finally(() => {
@@ -162,11 +293,15 @@ const Catalog = {
     return "cd";
   },
   setRating(song, n) {
-    const d = this.load();
-    if (!d) return;
+    if (this.building) this.late.push([song, n]);
+    if (!this.load()) return;
+    this.rate(song, n);
+    this.save();
+  },
+  rate(song, n) {
+    const d = this.data;
     d.rated = d.rated.filter((x) => x.id !== song.id);
     if (n) d.rated.push({ ..."isDir" in song ? playsKnown(song) : Object.fromEntries(RATED_KEEP.filter((k) => song[k] != null).map((k) => [k, song[k]])), userRating: n });
-    this.save();
   }
 };
 const qtagsHtml = (id) => '<div class="qtags" data-qa="'.concat(esc(id), '">').concat(Catalog.load() ? Catalog.tags(id) : "", "</div>");
@@ -248,7 +383,7 @@ Object.assign(actions, {
     return Rating.set(box.dataset.kind, box.dataset.id, n === cur ? 0 : n);
   },
   "mix-top": async () => {
-    const d = await Catalog.ensure();
+    const d = Catalog.load() || await Catalog.ensure();
     const rated = ((d == null ? void 0 : d.rated) || []).slice();
     const best = rated.filter((s) => s.userRating === 5);
     const list = best.length >= 10 ? best : rated.filter((s) => s.userRating >= 4);

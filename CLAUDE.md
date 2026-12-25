@@ -55,6 +55,8 @@ app/            The web app (static files, no framework, no build step needed to
   recent.js     1.9.2: Recently Played (#/recent): last 7 days of LB listens matched to the library, Today / Yesterday /
                 This Week; falls back to Navidrome's recently played albums. Links on Library, side nav, Home.
   sleep.js      1.9.2: `Sleep` timer (15–60 min with a 10 s fade on computers, end of song, end of album), moon badge.
+  names.js      1.11: `Names`: credits, people, labels and years as links; pages #/artist/<id> for somebody who is only
+                credited, #/label/<name>, #/from/<year>; "Also Credited On" on artist pages. Data from Catalog (v 3).
   smart.js      1.9.2: `Smart` playlists on Library (#/smart/<kind>: unplayed, added, forgotten, top), worked out live.
   studio.js     1.10 (computers only): `MareAudio` (players → own gain → tap → volume → speakers, made on the first Studio
                 open) and `StudioHost` (full screen, wake lock, info() for the display). The contract with the display is
@@ -121,6 +123,9 @@ test/
                   The mock listens on MARE_MOCK_PORT (default 8765), so several suites can run at once.
   test_round19.py 1.10.1: the audit's repairs, 11 cases (CASES=1,6 …): Navidrome gone / back, refused sign-in, full storage,
                   downloads, kept plays, song ends, outside text, wording, keyboard, phone screens. Fails on 1.10.0.
+  test_round20.py 1.11: names, credits, label / year / genre / decade pages, Back's place, Your Year's album counting, the reviewers' finds (11
+                  cases). Uses mock_names.py: 330 extra albums with credits, switched on by `/__names?1`. The mock now also
+                  has Navidrome's "tiny words" rule (below, 1.11.0).
   run.sh          Runs all suites, JOBS (4) at a time, each with its own mock and port (~10 min); SUITES="test_core …" for
                   some. Reads the logs too: fails on any PROBLEM / FAIL line except test_round15's a, d, f; prints SKIPPED for
                   test_navidrome when the real server isn't running (test/real_navidrome.sh start first).
@@ -128,7 +133,7 @@ test/
 mare.sh         The built installer (~13 KB); this is what the owner's curl command downloads. Commit it with every release.
 ```
 
-Scripts load in order `app.js` → `discover.js` → `extras.js` → `collection.js` → `shopping.js` → `timemachine.js` → `moments.js` → `atlas.js` → `recent.js` → `sleep.js` → `smart.js` → `studio.js`; `boot()` waits for DOMContentLoaded
+Scripts load in order `app.js` → `discover.js` → `extras.js` → `collection.js` → `shopping.js` → `timemachine.js` → `moments.js` → `atlas.js` → `recent.js` → `sleep.js` → `smart.js` → `studio.js` → `names.js` (the list is in index.html, again in sw.js; build.sh compares them); `boot()` waits for DOMContentLoaded
 so every patch is in place before the first render (offline, the ping fails fast enough to race them). Later files use top-level bindings of earlier ones
 (`API`, `Player`, `UI`, `View`, `actions`, `store`, `register`, `icon`, `STROKE`, …) and patch them by wrapping
 (e.g. `UI.render`, `UI.renderQueue`, `UI.syncPlayer`, `songMenu`, `View.settings`, `API.call`).
@@ -664,8 +669,42 @@ uses `LANG=C.UTF-8` to avoid locale noise.
   the whole file first now, and test_selfupdate pads app.js by 400 KB. The upgrade 1.10.0 → 1.10.1 was rehearsed with the old
   updater and a real Caddy. Left out on purpose: true gapless, faster 2,000-song playlist pages, tightening the Caddy routes
   (no CSP yet: index.html's syntax test needs unsafe-eval). Checked with a real Navidrome stopped and restarted behind a real
-  Caddy (Firefox, Chromium, WebKit with iPhone rules). Next, each with its own plan: "Albums with a memory" (your story with
-  each album / artist; credits, labels, years, genres as links), then "Fewer, clearer places".
+  Caddy (Firefox, Chromium, WebKit with iPhone rules). Next, each with its own plan: "Albums with a memory" (1.11.0 → 1.12.0),
+  then "Fewer, clearer places".
+
+- **1.11.0** "names that open something" (first of three updates called "Albums with a memory"; the owner chose that their
+  SERVER will read the listening history, has over 10,000 listens, and said "Start building" to all three). Built by three
+  agents, attacked by three more. **Links:** composer, producer, musicians, label, year and genre in the album's credits; a
+  name is a link only when it leads to two or more albums (`Names.link`, `Catalog.named()`). On touch screens the header line
+  stays plain text (the credits below carry the links, at least 40 px apart). **Catalog `v: 3`:** same number of requests as before
+  (81 for 40,000 songs; the first 7 also ask for albums); adds `labels`, `people` (ids on two or more albums), `genres`,
+  `a[16]` = year shown (original release first), `a[17]` = label numbers. The v 2 summary stays in use until the new read is
+  whole. Labels and genres that differ only in capitals are one. **People:** Navidrome has no "albums this person is
+  credited on" call: `Names.songs()` searches songs by the name's words and keeps those whose `contributors` carry the id
+  (kept 5 min, last 3 people). Navidrome 0.64's search: a question with several words that are ALL two bytes or shorter
+  falls back to "letters anywhere in title / album / artist", never credits, so N.W.A is asked as `"N"`, R.E.M. as `"R"`
+  (`Names.words`); a name in Chinese / Japanese writing can't be found in credits (the page says so). **Lists:**
+  genre pages go on to the end (they stopped at 120); decade, label and year pages come from the Catalog, 60 at a time
+  (`longGrid`; the iPhone 6 froze 3 s on 1,300 covers). `UI.watchMore()` = the one "load more" watcher. **Back** returns to
+  the link you pressed at the same height (`UI.pressed`, `UI.backTo`, `restoreScroll`), within 1–2 px in three browsers.
+  A page left before it was ready no longer draws over the next one (`UI.render`, `UI.route` compared). `fitTitle()` measures
+  the longest word outside its flex column. **Counting albums** (Your Year, Moments: `addUpAlbums`): one title counts together
+  when the first artist of one entry is among the other's; live / acoustic / remix versions and namesakes stay apart
+  (`version()`, `eachArtist()`); past years are read again once (`Listens` `v: 2`; while ListenBrainz is away the old copy serves). Navidrome joins several artist tags as "A • B" and sends the
+  same to ListenBrainz: `eachArtist()` splits it; "(Taylor's Version)" is another album. `API.cache` drops answers older than
+  30 min. Every page that waits for an answer compares `UI.route` with the one it started with (the name of the page is not
+  enough: left and opened again drew the list twice). `fitTitle()` runs again when the window's width changes.
+  **Caddyfile (one restart):** `/story/*` → 127.0.0.1:7345 (for 1.11.1; 502 until then), `grace_period 1s`, SIGQUIT before the
+  restart, `max_header_size 256KB` (saving a playlist is ONE GET with every song id: 5,000 songs = 150 KB; NPMplus may
+  refuse far shorter ones, not checked), fixed User-Agent for MusicBrainz, and the log keeps only the first 100
+  characters of an address before the "?" and no headers: Caddy wrote every failed Navidrome call with its sign-in into the
+  container's journal. **Installer:** `put()` writes files beside the old one and moves them (the running updater was
+  overwritten); `sync -f` before the new app and settings are put in place (a power cut within ~30 s left every file empty,
+  for good); an update cut off half way is put back at the next hourly check; a full disk is "trying again in an hour", not a
+  failed release. app.js reloads once when it and index.html are of different releases. **Rollback:** the commit goes in both
+  places, `MARE_REF=<commit> bash -c "$(curl -fsSL https://raw.githubusercontent.com/danielsacosta4/Mar-/<commit>/mare.sh)"`,
+  because mare.sh writes the Caddyfile. **During the update's restart** a playing song pauses 5–8 s and goes on; an iPhone with
+  Phone playback quality "Original" can stay stopped (as in 1.10.1: `Ahead.stallCheck` only runs with copies).
 
 ## Roadmap (agreed with the owner; each needs a plan + go-ahead first)
 

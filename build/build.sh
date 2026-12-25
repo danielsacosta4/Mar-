@@ -23,9 +23,19 @@ stale=$(grep -v "?v=$VER\"" <<<"$refs" || true)
 [[ -z $stale ]] || { echo "app/index.html: update ?v= to $VER on: $stale" >&2; exit 1; }
 # iOS 12 (iPhone 6) can't read the app's newer syntax (?. ?? ||= …): write an older-style copy to app/legacy/, which
 # index.html loads on such phones. Commit it: the installer only downloads the repository.
-rm -rf app/legacy; mkdir -p app/legacy
 ESB=(npx --yes esbuild@0.24.0)
-for f in app.js discover.js extras.js collection.js shopping.js timemachine.js moments.js atlas.js recent.js sleep.js smart.js studio.js; do
+# One list of the app's scripts: the one index.html loads. The service worker keeps its own two (normal and legacy);
+# a script missing there would work online and be gone without a connection, so the build stops when they differ.
+SCRIPTS=$(node -e '
+  const fs = require("fs"), list = (s) => [...s.matchAll(/\x27([a-z]+)\x27/g)].map((m) => m[1]);
+  const html = fs.readFileSync("app/index.html", "utf8"), sw = fs.readFileSync("app/sw.js", "utf8");
+  const load = list(/concat\((\[[^\]]*\])/.exec(html)[1]);
+  const shell = /SHELL_FILES = \[([\s\S]*?)\];/.exec(sw)[1], old = list(/\.\.\.(\[[^\]]*\])\.map/.exec(shell)[1]);
+  const missing = load.filter((n) => !shell.includes(`\x27${n}.js\x27`));
+  if (missing.length || old.join() !== load.join()) { console.error("app/sw.js: SHELL_FILES differs from the scripts in index.html" + (missing.length ? ": " + missing : " (legacy list)")); process.exit(1); }
+  console.log(load.join(" "));')
+rm -rf app/legacy; mkdir -p app/legacy
+for n in $SCRIPTS; do f=$n.js
   "${ESB[@]}" "app/$f" --target=safari12 --log-level=warning --legal-comments=inline --outfile="app/legacy/$f"
 done
 "${ESB[@]}" app/app.css --target=safari12 --log-level=warning --outfile=app/legacy/app.css

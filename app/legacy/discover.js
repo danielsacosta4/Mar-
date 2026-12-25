@@ -1,9 +1,10 @@
 "use strict";
 const norm = (s) => String(s || "").normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s*[([].*?(remaster|live|version|edit|mix|mono|stereo|deluxe|feat|ft\.|with|bonus|demo|acoustic|instrumental).*?[)\]]/g, "").replace(/\s+-\s+.*(remaster|version|live|edit|mix|mono|stereo).*$/g, "").replace(/\s+(feat\.?|ft\.?|featuring)\s+.*$/g, "").replace(/&/g, " and ").replace(/[^\p{L}\p{N}]+/gu, " ").replace(/^the /, "").trim();
-const artistParts = (s) => {
-  const whole = norm(s);
-  const parts = String(s || "").split(/\s*(?:,|&|\bx\b|\/|;|\bfeat\.?|\bft\.?|\bfeaturing|\bwith|\band)\s*/i).map(norm).filter(Boolean);
-  return [.../* @__PURE__ */ new Set([whole, ...parts])];
+const eachArtist = (s) => String(s || "").split(/\s*(?:,|&|•|\bx\b|\/|;|\bfeaturing\b|\bfeat\b\.?|\bft\b\.?|\bwith\b|\band\b)\s*/i).map(norm).filter(Boolean);
+const artistParts = (s) => [.../* @__PURE__ */ new Set([norm(s), ...eachArtist(s)])];
+const version = (s) => {
+  var _a;
+  return ((_a = (String(s || "").match(/[([][^)\]]*[)\]]|\s-\s.*$/g) || []).join(" ").toLowerCase().match(/\b(live|ao vivo|acoustic|demos?|instrumentals?|remix(?:es|ed)?|[\p{L}\p{N}]+['’]s version)\b/u)) == null ? void 0 : _a[1]) || "";
 };
 const sameArtist = (a, b) => {
   const A = artistParts(a), B = artistParts(b);
@@ -152,7 +153,8 @@ const Match = {
     if (!want) return null;
     const q = String(name).replace(/[([].*?[)\]]/g, " ").replace(/[^\p{L}\p{N}' ]+/gu, " ").replace(/\s+/g, " ").trim();
     const r = await API.call("search3", { query: q || name, albumCount: 20, songCount: 0, artistCount: 0 }, { cache: 30 * MIN });
-    const list = ((_a = r.searchResult3) == null ? void 0 : _a.album) || [];
+    const list = ((_a = r.searchResult3) == null ? void 0 : _a.album) || [], v = version(name);
+    list.sort((a, b) => (version(b.name) === v) - (version(a.name) === v));
     return list.find((a) => norm(a.name) === want && sameArtist(a.artist, artist)) || list.find((a) => norm(a.name) === want && (norm(a.artist).includes(norm(artist)) || norm(artist).includes(norm(a.artist)))) || null;
   },
   artistsMap: null,

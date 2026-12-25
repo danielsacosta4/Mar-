@@ -1,6 +1,13 @@
 "use strict";
 var _a, _b;
-window.MARE_VERSION = "1.10.1";
+window.MARE_VERSION = "1.11.0";
+try {
+  if (window.MARE_V && window.MARE_V !== window.MARE_VERSION && sessionStorage.getItem("mare.mix") !== window.MARE_VERSION) {
+    sessionStorage.setItem("mare.mix", window.MARE_VERSION);
+    location.reload();
+  }
+} catch {
+}
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const esc = (s) => String(s != null ? s : "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -365,7 +372,10 @@ const API = {
     }
     if (SignIn.at && !res.headers.get("X-Mare-Offline") && method === "ping") SignIn.accepted();
     if (res.headers.get("X-Mare-Offline")) Object.defineProperty(body, "fromMemory", { value: true });
-    else if (cache) this.cache.set(key, { t: Date.now(), v: body });
+    else if (cache) {
+      for (const [k, x] of this.cache) if (Date.now() - x.t > 30 * MIN) this.cache.delete(k);
+      this.cache.set(key, { t: Date.now(), v: body });
+    }
     return body;
   },
   bust() {
@@ -622,6 +632,14 @@ function section(title, body, link) {
 }
 const shelf = (items, card = albumCard) => items.length ? '<div class="shelf">'.concat(items.map(card).join(""), "</div>") : "";
 const grid = (items, card = albumCard) => '<div class="grid">'.concat(items.map(card).join(""), "</div>");
+function longGrid(el, items, card = albumCard) {
+  let n = 60;
+  el.outerHTML = '<div id="album-grid" class="grid">'.concat(items.slice(0, n).map((x) => card(x)).join(""), '</div>\n    <div class="load-more"><button class="btn" id="more"').concat(items.length > n ? "" : " hidden", ">Load more</button></div>");
+  $("#more").onclick = () => {
+    $("#album-grid").insertAdjacentHTML("beforeend", items.slice(n, n += 60).map((x) => card(x)).join(""));
+    $("#more").hidden = n >= items.length;
+  };
+}
 function trackRows(songs, { art = false, album = true, numbers = "track", discs = false, sides = false, into = null, plays = null } = {}) {
   const grow = !!into && Lists.has(into);
   const listId = grow ? into : newList(songs);
@@ -655,16 +673,33 @@ function trackRows(songs, { art = false, album = true, numbers = "track", discs 
   return '<div class="tracks'.concat(art ? " with-art" : "").concat(art && !album ? " no-album" : "", '">').concat(html, "</div>");
 }
 const accented = (t) => /[\u0300-\u036f]/.test(String(t || "").normalize("NFD"));
+const titles = /* @__PURE__ */ new Set();
+let titleWidth = window.innerWidth, titleTimer = 0;
+window.addEventListener("resize", () => {
+  clearTimeout(titleTimer);
+  titleTimer = setTimeout(() => {
+    if (window.innerWidth !== titleWidth) {
+      titleWidth = window.innerWidth;
+      [...titles].forEach((el) => fitTitle(el));
+    }
+  }, 120);
+});
 function fitTitle(el) {
   if (!el) return;
+  titles.forEach((x) => {
+    if (!x.isConnected) titles.delete(x);
+  });
+  if (!el.isConnected) return;
+  titles.add(el);
+  if (!el.children.length && /\S\/\S/.test(el.textContent)) el.innerHTML = esc(el.textContent).replace(/\//g, "/<wbr>");
   const fit = () => {
     el.style.fontSize = "";
     const size = parseFloat(getComputedStyle(el).fontSize), room = el.clientWidth;
-    el.style.overflowWrap = "normal";
-    el.style.width = "min-content";
+    const free = { overflowWrap: "normal", hyphens: "manual", width: "min-content", maxWidth: "none", flex: "none" };
+    Object.assign(el.style, free);
     const word = el.getBoundingClientRect().width;
-    el.style.overflowWrap = el.style.width = "";
-    if (word > room) el.style.fontSize = Math.max(34, Math.floor(size * room / word) - 1) + "px";
+    for (const k in free) el.style[k] = "";
+    if (word > room) el.style.fontSize = Math.max(28, Math.floor(size * room / word) - 1) + "px";
   };
   fit();
   if (document.fonts && document.fonts.status !== "loaded") document.fonts.ready.then(() => el.isConnected && fit());
@@ -2001,10 +2036,10 @@ View.albums = async (main, params) => {
   const byLetter = sort === "alphabeticalByName" ? (a) => a.name : sort === "alphabeticalByArtist" ? (a) => a.artist : null;
   let letter = null;
   let offset = 0;
-  const size = 60;
+  const size = 60, route = UI.route;
   const more = async () => {
     const list = await albums(sort, size, offset);
-    if (UI.route.name !== "albums") return;
+    if (UI.route !== route) return;
     $("#album-grid").insertAdjacentHTML("beforeend", list.map((a) => {
       const l = byLetter && firstLetter(byLetter(a));
       const head = l && l !== letter ? '<h2 class="az-head">'.concat(esc(letter = l), "</h2>") : "";
@@ -2022,7 +2057,6 @@ const firstLetter = (s) => {
   return /[A-Z]/.test(c) ? c : "#";
 };
 View.album = async (main, params, id) => {
-  var _a2;
   main.innerHTML = '<div class="sleeve"><div class="sleeve-front"><div class="art skel"></div></div><div class="sleeve-back"></div></div>';
   const { album: a, songs } = await albumSongs(id);
   if (UI.route.id !== id) return;
@@ -2030,17 +2064,15 @@ View.album = async (main, params, id) => {
   if (starred) UI.starredAlbums.add(a.id);
   else UI.starredAlbums.delete(a.id);
   const total = songs.reduce((t, s) => t + (s.duration || 0), 0);
-  const genre = a.genre || ((_a2 = songs.find((s) => s.genre)) == null ? void 0 : _a2.genre);
-  const plays = songs.reduce((t, s) => t + (s.playCount || 0), 0);
-  const meta = [a.year, genre, plays && "".concat(plural(plays, "song"), " played")].filter(Boolean).join(" \xB7 ");
-  main.innerHTML = '<article class="sleeve">\n      <header class="sleeve-front">\n        <div class="art">'.concat(artImg(a.coverArt, 600, a.name), '</div>\n        <div>\n          <div class="detail-kicker">').concat(a.isCompilation ? "Compilation" : "Album", "</div>\n          <h1").concat(titleSize(a.name), ">").concat(esc(a.name), "</h1>\n          ").concat(a.artistId ? '<a class="detail-artist" href="#/artist/'.concat(esc(a.artistId), '">').concat(esc(a.artist), "</a>") : '<div class="detail-artist">'.concat(esc(a.artist || ""), "</div>"), '\n          <div class="detail-meta">').concat(esc(meta), "</div>\n          ").concat(typeof Rating !== "undefined" ? '<div class="album-rate"><span class="label">Your rating</span>'.concat(Rating.stars(a.userRating || 0, 'data-kind="album" data-id="'.concat(esc(a.id), '"')), "</div>") : "", '\n        </div>\n      </header>\n      <div class="sleeve-back">\n        <div class="detail-actions">\n          <button class="btn btn-primary" data-act="play-album" data-id="').concat(esc(a.id), '">').concat(icon("play"), 'Play</button>\n          <button class="btn" data-act="shuffle-album" data-id="').concat(esc(a.id), '">').concat(icon("shuffle"), 'Shuffle</button>\n          <button class="btn btn-fav').concat(starred ? " on" : "", '" data-act="star-album" data-id="').concat(esc(a.id), '">').concat(heartIcon(starred)).concat(starred ? "Favorited" : "Favorite", '</button>\n          <button class="btn btn-more" data-act="menu-album" data-id="').concat(esc(a.id), '" aria-label="More">').concat(icon("more"), "</button>\n        </div>\n        ").concat(trackRows(songs, { sides: true }), '\n        <p class="album-foot">').concat(plural(songs.length, "song"), ", ").concat(fmtLong(total)).concat(a.played ? " \xB7 last played ".concat(esc(new Date(a.played).toLocaleDateString(void 0, { day: "numeric", month: "long", year: "numeric" }))) : "", '</p>\n        <div class="liner" id="liner">').concat(creditsHtml(a, songs)).concat(typeof specSheet === "function" ? specSheet(songs) : "", '</div>\n      </div>\n    </article>\n    <div id="album-more"></div>');
+  main.innerHTML = '<article class="sleeve">\n      <header class="sleeve-front">\n        <div class="art">'.concat(artImg(a.coverArt, 600, a.name), '</div>\n        <div>\n          <div class="detail-kicker">').concat(a.isCompilation ? "Compilation" : "Album", "</div>\n          <h1").concat(titleSize(a.name), ">").concat(esc(a.name), "</h1>\n          ").concat(a.artistId ? '<a class="detail-artist" href="#/artist/'.concat(esc(a.artistId), '">').concat(esc(a.artist), "</a>") : '<div class="detail-artist">'.concat(esc(a.artist || ""), "</div>"), '\n          <div class="detail-meta">').concat(albumMeta(a, songs), "</div>\n          ").concat(typeof Rating !== "undefined" ? '<div class="album-rate"><span class="label">Your rating</span>'.concat(Rating.stars(a.userRating || 0, 'data-kind="album" data-id="'.concat(esc(a.id), '"')), "</div>") : "", '\n        </div>\n      </header>\n      <div class="sleeve-back">\n        <div class="detail-actions">\n          <button class="btn btn-primary" data-act="play-album" data-id="').concat(esc(a.id), '">').concat(icon("play"), 'Play</button>\n          <button class="btn" data-act="shuffle-album" data-id="').concat(esc(a.id), '">').concat(icon("shuffle"), 'Shuffle</button>\n          <button class="btn btn-fav').concat(starred ? " on" : "", '" data-act="star-album" data-id="').concat(esc(a.id), '">').concat(heartIcon(starred)).concat(starred ? "Favorited" : "Favorite", '</button>\n          <button class="btn btn-more" data-act="menu-album" data-id="').concat(esc(a.id), '" aria-label="More">').concat(icon("more"), "</button>\n        </div>\n        ").concat(trackRows(songs, { sides: true }), '\n        <p class="album-foot">').concat(plural(songs.length, "song"), ", ").concat(fmtLong(total)).concat(a.played ? " \xB7 last played ".concat(esc(new Date(a.played).toLocaleDateString(void 0, { day: "numeric", month: "long", year: "numeric" }))) : "", '</p>\n        <div class="liner" id="liner">').concat(creditsHtml(a, songs)).concat(typeof specSheet === "function" ? specSheet(songs) : "", '</div>\n      </div>\n    </article>\n    <div id="album-more"></div>');
   if (UI.vt) $(".sleeve-front .art", main).style.viewTransitionName = "cover";
   applyTint($(".sleeve-front", main), API.cover(a.coverArt, 300));
+  fitTitle($(".sleeve-front h1", main));
   markPlaying();
   API.call("getAlbumInfo2", { id }, { cache: 30 * MIN }).then((r) => {
-    var _a3;
+    var _a2;
     const box = $("#liner");
-    const text = plainText((_a3 = r.albumInfo) == null ? void 0 : _a3.notes);
+    const text = plainText((_a2 = r.albumInfo) == null ? void 0 : _a2.notes);
     if (text && box && UI.route.id === id) box.insertAdjacentHTML("afterbegin", '<p class="liner-notes">'.concat(esc(text), "</p>"));
   }).catch(() => {
   });
@@ -2052,50 +2084,6 @@ View.album = async (main, params, id) => {
     });
   }
 };
-function creditsHtml(a, songs) {
-  var _a2, _b2, _c, _d;
-  const out = [];
-  const date = (d) => d && d.year ? new Date(d.year, (d.month || 1) - 1, d.day || 1).toLocaleDateString(void 0, d.day ? { day: "numeric", month: "long", year: "numeric" } : d.month ? { month: "long", year: "numeric" } : { year: "numeric" }) : "";
-  const rel = date(a.releaseDate), orig = date(a.originalReleaseDate);
-  if (rel) out.push(["Released", rel]);
-  if (orig && a.originalReleaseDate.year !== ((_a2 = a.releaseDate) == null ? void 0 : _a2.year)) out.push(["First released", orig]);
-  const labels = (a.recordLabels || []).map((l) => l.name).filter(Boolean);
-  if (labels.length) out.push([labels.length > 1 ? "Labels" : "Label", labels.join(", ")]);
-  const genres = (a.genres || []).map((g) => g.name).filter(Boolean);
-  if (genres.length > 1) out.push(["Genres", genres.join(", ")]);
-  const names = {
-    composer: "Composer",
-    lyricist: "Lyrics",
-    arranger: "Arranger",
-    conductor: "Conductor",
-    producer: "Producer",
-    engineer: "Engineer",
-    mixer: "Mixed by",
-    remixer: "Remixer",
-    director: "Director",
-    djmixer: "DJ mix"
-  };
-  const roles = /* @__PURE__ */ new Map();
-  const add = (label, name) => {
-    if (!name) return;
-    if (!roles.has(label)) roles.set(label, /* @__PURE__ */ new Set());
-    roles.get(label).add(name);
-  };
-  for (const s of songs) {
-    if ((_b2 = s.contributors) == null ? void 0 : _b2.length) {
-      for (const c of s.contributors) {
-        const r = String(c.role || "").toLowerCase();
-        if (r === "performer") add(c.subRole ? c.subRole.charAt(0).toUpperCase() + c.subRole.slice(1) : "Performer", (_c = c.artist) == null ? void 0 : _c.name);
-        else if (names[r]) add(names[r], (_d = c.artist) == null ? void 0 : _d.name);
-      }
-    } else if (s.displayComposer) add("Composer", s.displayComposer);
-  }
-  for (const [label, set] of [...roles].slice(0, 12)) {
-    const list = [...set];
-    out.push([list.length > 1 && /er$/.test(label) ? label + "s" : label, list.length > 5 ? "".concat(list.slice(0, 4).join(", "), " and ").concat(list.length - 4, " more") : list.join(", ")]);
-  }
-  return out.length ? '<dl class="credits">'.concat(out.map(([k, v]) => "<div><dt>".concat(esc(k), "</dt><dd>").concat(esc(v), "</dd></div>")).join(""), "</dl>") : "";
-}
 View.artists = async (main) => {
   var _a2;
   main.innerHTML = '<h1 class="page-title">Artists</h1><div id="artist-grid">'.concat(skeletonShelf(), "</div>");
@@ -2160,11 +2148,11 @@ function discCard(a) {
 View.songs = async (main) => {
   main.innerHTML = '<div class="page-head"><h1 class="page-title">Songs</h1>\n    <button class="btn btn-primary" data-act="mix-library">'.concat(icon("shuffle"), 'Shuffle all</button></div>\n    <div id="song-list"></div><div class="load-more"><button class="btn" id="more" hidden>Load more</button></div>');
   let offset = 0, listId = null;
-  const size = View.songs.size || 100;
+  const size = View.songs.size || 100, route = UI.route;
   const more = async () => {
     var _a2, _b2;
     const r = await API.call("search3", { query: "", songCount: size, songOffset: offset, albumCount: 0, artistCount: 0 });
-    if (UI.route.name !== "songs") return;
+    if (UI.route !== route) return;
     const songs = ((_a2 = r.searchResult3) == null ? void 0 : _a2.song) || [];
     $("#song-list").insertAdjacentHTML("beforeend", trackRows(songs, { art: true, numbers: "index", into: listId }));
     listId = ((_b2 = $("#song-list .tracks:last-child .track")) == null ? void 0 : _b2.dataset.list) || listId;
@@ -2177,9 +2165,10 @@ View.songs = async (main) => {
 };
 View.playlists = async (main) => {
   var _a2;
+  const route = UI.route;
   main.innerHTML = '<h1 class="page-title">Playlists</h1><div id="pl"></div>';
   const r = await API.call("getPlaylists", {}, { cache: MIN });
-  if (UI.route.name !== "playlists") return;
+  if (UI.route !== route) return;
   const list = ((_a2 = r.playlists) == null ? void 0 : _a2.playlist) || [];
   $("#pl").outerHTML = list.length ? grid(list, playlistCard) : '<div class="empty"><h3>No playlists yet</h3><p>Playlists you make in Navidrome show up here.</p></div>';
 };
@@ -2209,17 +2198,29 @@ View.favorites = async (main) => {
 };
 View.genre = async (main, params, name) => {
   name = decodeURIComponent(name);
-  main.innerHTML = '<div class="page-head"><h1 class="page-title">'.concat(esc(name), '</h1>\n    <div class="detail-actions"><button class="btn btn-primary" data-act="radio-genre" data-id="').concat(esc(name), '">').concat(icon("radio")).concat(esc(name), ' Radio</button></div></div><div id="g"></div>');
-  const list = await albums("byGenre", 120, 0, { genre: name });
-  if (UI.route.id !== encodeURIComponent(name) && UI.route.id !== name) return;
-  $("#g").outerHTML = list.length ? grid(list) : '<div class="empty"><h3>No albums in this genre</h3></div>';
+  const route = UI.route;
+  main.innerHTML = '<div class="page-head"><h1 class="page-title anyname '.concat(titleSize(name).replace(/^ class="|"$/g, ""), '">').concat(esc(name), '</h1>\n    <div class="detail-actions"><button class="btn btn-primary" data-act="radio-genre" data-id="').concat(esc(name), '">').concat(icon("radio")).concat(esc(name), ' Radio</button></div></div>\n    <div id="album-grid" class="grid"></div><div class="load-more"><button class="btn" id="more" hidden>Load more</button></div>');
+  fitTitle($(".page-title", main));
+  let offset = 0;
+  const size = 60;
+  const more = async () => {
+    const list = await albums("byGenre", size, offset, { genre: name });
+    if (UI.route !== route) return;
+    $("#album-grid").insertAdjacentHTML("beforeend", list.map((a) => albumCard(a)).join(""));
+    offset += list.length;
+    $("#more").hidden = list.length < size;
+    if (!offset) $("#album-grid").outerHTML = '<div class="empty"><h3>No albums in this genre</h3></div>';
+  };
+  $("#more").onclick = () => run(more);
+  await more();
 };
 View.decade = async (main, params, start2) => {
-  const from = parseInt(start2, 10) || 2e3, to = from + 9;
+  const from = parseInt(start2, 10) || 2e3, to = from + 9, route = UI.route;
   main.innerHTML = '<div class="page-head"><h1 class="page-title">The '.concat(from, 's</h1>\n    <div class="detail-actions"><button class="btn btn-primary" data-act="radio-decade" data-id="').concat(from, '">').concat(icon("radio")).concat(from, 's Radio</button></div></div><div id="d"></div>');
-  const list = await albums("byYear", 200, 0, { fromYear: from, toYear: to });
-  if (UI.route.id !== start2) return;
-  $("#d").outerHTML = list.length ? grid(shuffleArr(list).slice(0, 120)) : '<div class="empty"><h3>Nothing from this decade yet</h3></div>';
+  const list = Catalog.named() ? Catalog.byYear(from, to) : shuffleArr(await albums("byYear", 200, 0, { fromYear: from, toYear: to })).slice(0, 120);
+  if (UI.route !== route) return;
+  if (list.length) longGrid($("#d"), list, Names.yearCard);
+  else $("#d").outerHTML = '<div class="empty"><h3>Nothing from this decade yet</h3></div>';
 };
 View.library = async (main) => {
   main.innerHTML = '<h1 class="page-title">Library</h1>\n    <nav class="lib-links">\n      <a href="#/playlists"><span class="ico">'.concat(icon("playlist"), '</span>Playlists</a>\n      <a href="#/artists"><span class="ico">').concat(icon("artist"), '</span>Artists</a>\n      <a href="#/albums"><span class="ico">').concat(icon("album"), '</span>Albums</a>\n      <a href="#/songs"><span class="ico">').concat(icon("song"), '</span>Songs</a>\n      <a href="#/favorites"><span class="ico">').concat(icon("heart"), '</span>Favorites</a>\n      <a href="#/settings"><span class="ico">').concat(icon("settings"), '</span>Settings</a>\n    </nav>\n    <div id="lib-recent">').concat(section("Recently Added", skeletonShelf()), "</div>");
@@ -2279,7 +2280,7 @@ async function searchResults(q) {
     so[0] && { kind: "song", v: so[0], r: rank(so[0].title) }
   ].filter(Boolean).sort((a, b) => a.r - b.r)[0];
   const t = top.v;
-  const topHtml = '<a class="top-result" href="'.concat(top.kind === "artist" ? "#/artist/" + esc(t.id) : top.kind === "album" ? "#/album/" + esc(t.id) : "#/album/" + esc(t.albumId), '">\n      <div class="art').concat(top.kind === "artist" ? '" style="border-radius:50%' : "", '">').concat(artImg(t.coverArt, 200), "</div>\n      <div><h3>").concat(esc(t.name || t.title), "</h3><p>").concat(top.kind === "artist" ? "Artist" : top.kind === "album" ? "Album \xB7 " + esc(t.artist) : "Song \xB7 " + esc(t.artist), "</p></div>\n    </a>");
+  const topHtml = '<a class="top-result" href="'.concat(top.kind === "artist" ? "#/artist/" + esc(t.id) : top.kind === "album" ? "#/album/" + esc(t.id) : "#/album/" + esc(t.albumId), '">\n      <div class="art').concat(top.kind === "artist" ? '" style="border-radius:50%' : "", '">').concat(t.coverArt || top.kind !== "artist" ? artImg(t.coverArt, 200) : '<div class="art-fallback">'.concat(icon("artist"), "</div>"), "</div>\n      <div><h3>").concat(esc(t.name || t.title), "</h3><p>").concat(top.kind === "artist" ? "Artist" : top.kind === "album" ? "Album \xB7 " + esc(t.artist) : "Song \xB7 " + esc(t.artist), "</p></div>\n    </a>");
   box.innerHTML = '<div class="search-split">\n      '.concat(section("Top Result", topHtml), "\n      ").concat(so.length ? section("Songs", trackRows(so.slice(0, 6), { art: true, album: false, numbers: "index" })) : "<div></div>", "\n    </div>\n    ").concat(ar.length ? section("Artists", shelf(ar, artistCard)) : "", "\n    ").concat(al.length ? section("Albums", shelf(al)) : "", "\n    ").concat(so.length > 6 ? section("More Songs", trackRows(so.slice(6), { art: true, numbers: "index" })) : "");
   markPlaying();
 }
@@ -2316,7 +2317,7 @@ const UI = {
     this.coverFrom = null;
     let p;
     const start2 = () => {
-      p = view(main, r.params, r.id);
+      p = this.route === r ? view(main, r.params, r.id) : Promise.resolve();
       return p;
     };
     if (img && img.isConnected && r.name === "album" && document.startViewTransition && !Player.volLocked && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
@@ -2347,9 +2348,11 @@ const UI = {
     }
     try {
       await p;
+      if (this.route !== r) return;
       this.backButton(r, main, true);
       this.restoreScroll();
     } catch (e) {
+      if (this.route !== r) return;
       main.innerHTML = '<div class="empty"><h3>Couldn\'t load this page</h3><p>'.concat(esc(e.message), '</p><button class="btn" data-act="reload">Try again</button></div>');
     }
   },
@@ -2357,18 +2360,48 @@ const UI = {
   // top edge (album, artist, playlist) carry it on that header; the others make room for it above their title.
   trail: [location.hash],
   scrolls: {},
-  backTo: 0,
+  backTo: null,
+  pressed: null,
+  // Where the page on screen is scrolled to, and the link that was pressed on it (or the one in the middle of the screen)
+  // with its height: rows that haven't been seen yet only have a guessed height, so the number alone lands beside it.
+  place(next) {
+    const m = $("#main"), box = m.getBoundingClientRect(), links = 'a[href^="#/"]';
+    let a = this.pressed;
+    this.pressed = null;
+    if (!a || !m.contains(a) || a.getAttribute("href") !== next) {
+      const mid = m.scrollTop && document.elementFromPoint(box.left + box.width * 0.3, box.top + box.height / 2);
+      const el = mid && m.contains(mid) && mid.closest("".concat(links, ", .card, .track"));
+      a = el ? el.matches(links) ? el : $(links, el) : null;
+    }
+    const href = a && a.getAttribute("href");
+    return { top: m.scrollTop, href, nth: a ? this.links(href).indexOf(a) : 0, y: a ? a.getBoundingClientRect().top : 0 };
+  },
+  links: (href) => $$("#main a[href]").filter((x) => x.getAttribute("href") === href),
   // Going back: scroll to where the page was. Long lists draw (and load more) in steps, so keep trying for a moment.
   restoreScroll() {
-    const y = this.backTo, m = $("#main"), t0 = Date.now(), h = location.hash;
-    this.backTo = 0;
-    if (!y) return;
+    const to = this.backTo, m = $("#main"), t0 = Date.now(), h = location.hash;
+    this.backTo = null;
+    const keys = this.byKey;
+    if (!to || !to.top && !keys) return;
+    let calm = 0, own = false;
+    const mine = () => {
+      own = true;
+    };
+    for (const ev of ["touchstart", "wheel", "pointerdown", "keydown"]) m.addEventListener(ev, mine, { once: true, passive: true });
     const step = () => {
-      if (location.hash !== h) return;
-      m.style.scrollBehavior = "auto";
-      m.scrollTop = y;
-      m.style.scrollBehavior = "";
-      if (Math.abs(m.scrollTop - y) > 4 && Date.now() - t0 < 3e3) setTimeout(step, 100);
+      if (own || location.hash !== h) return;
+      const link = to.href ? this.links(to.href)[to.nth] : null;
+      let y = link && to.top ? m.scrollTop + link.getBoundingClientRect().top - to.y : to.top;
+      if (Math.abs(y - to.top) > Math.max(m.clientHeight, to.top * 0.15)) y = to.top;
+      const off = y - m.scrollTop;
+      if (Math.abs(off) > 1) {
+        m.style.scrollBehavior = "auto";
+        m.scrollTop = y;
+        m.style.scrollBehavior = "";
+      }
+      calm = Math.abs(off) > 1 ? 0 : calm + 1;
+      if (keys && link && calm === 1 && (!document.activeElement || document.activeElement === document.body || document.activeElement === m)) link.focus({ preventScroll: true });
+      if (calm < 8 && Date.now() - t0 < 3e3) setTimeout(step, calm ? 80 : 30);
     };
     step();
   },
@@ -2657,6 +2690,7 @@ const actions = {
   }
 };
 document.addEventListener("click", (e) => {
+  UI.pressed = e.target.closest('a[href^="#/"]');
   const a = e.target.closest('a[href^="#/album/"]');
   UI.coverFrom = a && !e.target.closest("[data-act]") ? $(".art img", a) || (a.matches(".art") ? $("img", a) : null) : null;
 }, true);
@@ -2778,11 +2812,11 @@ function onHash() {
     UI.block();
   }
   const t = UI.trail, h = location.hash;
-  UI.scrolls[t[t.length - 1]] = $("#main").scrollTop;
+  UI.scrolls[t[t.length - 1]] = UI.place(h);
   const back = t.length > 1 && t[t.length - 2] === h;
   if (back) t.pop();
   else if (t[t.length - 1] !== h) t.push(h);
-  UI.backTo = back ? UI.scrolls[h] || 0 : 0;
+  UI.backTo = back ? UI.scrolls[h] || null : null;
   UI.navs = (UI.navs || 0) + 1;
   UI.render();
 }

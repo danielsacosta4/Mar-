@@ -530,22 +530,34 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && Of
       if (key) { main.scrollTop = 0; if (offlineItemView(main, key)) { this.backButton?.(r, main, true); return; } }
     }
     const wasOffline = Offline.offline;
-    await render();
+    const drawn = render(), route = this.route;
+    await drawn;
+    if (this.route !== route) return;   // left before it was ready
     // Offline, a page seen before opens from memory; one that can't be shown makes way for the downloads.
     if (wasOffline && Offline.offline && this.route.name === r.name && this.route.id === r.id && Offline.count()
       && ($('#main > .empty [data-act="reload"]') || (r.name === 'home' && !$('#main img, #main .track')))) { location.hash = '#/downloads'; return; }
     // The page failed because the server couldn't be reached (the device itself may look online):
     // now that we know, show the downloaded copy instead of the error.
     if (!wasOffline && Offline.offline && $('#main > .empty [data-act="reload"]')) return UI.render();
+    UI.watchMore();
+    decorate(this.route);
+  };
+  // Long lists: presses "Load more" when it comes near.
+  UI.watchMore = () => {
     const more = $('#more');
     UI._io?.disconnect(); UI._io = null;   // the last page's "load more" watcher (each page used to leave one behind)
     if (more && 'IntersectionObserver' in window) {
-      const io = UI._io = new IntersectionObserver((es) => { if (es[0].isIntersecting && !more.hidden && !more.disabled) more.click(); }, { root: $('#main'), rootMargin: '800px' });
+      const io = UI._io = new IntersectionObserver((es) => { if (es[es.length - 1].isIntersecting && !more.hidden && !more.disabled) more.click(); }, { root: $('#main'), rootMargin: '800px' });
       io.observe(more);
       const prev = more.onclick;
-      more.onclick = async () => { more.disabled = true; try { await prev(); } finally { more.disabled = false; } };
+      more.onclick = async () => {
+        const list = $('#main'), h = list.scrollHeight;
+        more.disabled = true;
+        // Watched anew after each step: the watcher only tells when the button comes into sight, not that it still is.
+        // Only when something was added, so a server that doesn't answer isn't asked again and again.
+        try { await prev(); } finally { more.disabled = false; if (UI._io === io && list.scrollHeight > h) { io.unobserve(more); io.observe(more); } }
+      };
     }
-    decorate(this.route);
   };
 })();
 

@@ -128,18 +128,22 @@ function missingCard({ id, title, artist, date, type, cover, when }) {
 {
   const orig = View.artist;
   View.artist = async (main, params, id) => {
-    var _a, _b;
     await orig(main, params, id);
     if (UI.route.id !== id || $("#artist-disco", main)) return;
+    disco(main, id);
+  };
+  const disco = async (main, id) => {
+    var _a, _b;
+    const route = UI.route;
     const r = await API.call("getArtist", { id }, { cache: 5 * MIN }).catch(() => null);
-    if (!r || UI.route.id !== id) return;
+    if (!r || UI.route !== route || $("#artist-disco", main)) return;
     const a = r.artist;
     const box = document.createElement("div");
     box.id = "artist-disco";
     (_a = $("#artist-similar", main)) == null ? void 0 : _a.before(box);
     box.innerHTML = '<p class="section-note disco-wait">Checking '.concat(esc(a.name), "'s discography on MusicBrainz\u2026</p>");
     const d = await Disco.forArtist(a, a.album || []).catch(() => null);
-    if (UI.route.id !== id) return;
+    if (UI.route !== route) return;
     if (!d || !d.total) {
       box.innerHTML = "";
       return;

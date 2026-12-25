@@ -99,7 +99,7 @@ async def main():
         await pg.goto(B+'#/songs'); await pg.wait_for_selector('#song-list .track')
         for _ in range(60):
             if not await E("!document.querySelector('#more').hidden"): break
-            await pg.click('#more'); await pg.wait_for_timeout(120)
+            await E("(()=>{ const m=document.querySelector('#more'); if(!m.hidden) m.click() })()"); await pg.wait_for_timeout(120)   # (the page presses it by itself too)
         rows=await E("[...document.querySelectorAll('#song-list .track')].map(r=>[r.dataset.list,+r.dataset.i])")
         lists={r[0] for r in rows}
         check(f'{len(rows)} rows in {(len(rows)+1)//2} pages (more than the 40 lists kept) share one list, numbered on', len(rows)>9 and len(lists)==1 and [r[1] for r in rows]==list(range(len(rows))), f'{len(lists)} lists')

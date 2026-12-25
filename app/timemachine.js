@@ -41,14 +41,15 @@ const Listens = {
     return [...new Set(ys.length ? ys : [now, now - 1])].sort((a, b) => b - a);
   },
 
-  async year(y, onProgress) {
+  // v 2 (1.11) counts albums with guests right. old = a v 1 summary will do too (only its artists are wanted).
+  async year(y, onProgress, old = false) {
     const now = new Date();
     const current = y === now.getFullYear();
     const hit = store.get(this.key(y));
-    if (hit && hit.v === 1 && (!current || Date.now() - hit.t < 6 * HOUR)) return hit;
+    if (hit && (hit.v === 2 || (old && hit.v === 1)) && (!current || Date.now() - hit.t < 6 * HOUR)) return hit;
     const from = new Date(y, 0, 1).getTime() / 1000, to = Math.min(new Date(y + 1, 0, 1).getTime() / 1000, Math.floor(Date.now() / 1000) + 1);
-    const s = { v: 1, t: Date.now(), year: y, current, plays: 0, durN: 0, durMs: 0, artists: {}, albums: {}, songs: {}, months: Array(12).fill(0), days: Array(7).fill(0), byDay: {} };
-    await this.each(from, to, (page) => {
+    const s = { v: 2, t: Date.now(), year: y, current, plays: 0, durN: 0, durMs: 0, artists: {}, albums: {}, songs: {}, months: Array(12).fill(0), days: Array(7).fill(0), byDay: {} };
+    const read = this.each(from, to, (page) => {
       for (const l of page) {
         const m = l.track_metadata || {}, info = m.additional_info || {};
         const artist = m.artist_name || '', d = new Date(l.listened_at * 1000);
@@ -65,9 +66,15 @@ const Listens = {
       }
       onProgress?.(s.plays);
     });
+    try { await read; } catch (e) {
+      // A finished year kept by an earlier version of Maré still serves while ListenBrainz doesn't answer.
+      if (hit && !current) return { albumN: addUpAlbums(topOf(hit.albums, 1e9)).length, ...hit };
+      throw e;
+    }
     // Keep it small: every artist (needed for "new artists"), the top albums and songs, the busiest day.
     const top = (o, n) => Object.fromEntries(Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, n));
-    s.albums = top(s.albums, 60); s.songs = top(s.songs, 100);
+    s.albumN = addUpAlbums(topOf(s.albums, 1e9)).length;
+    s.albums = topAlbums(s.albums, 60); s.songs = top(s.songs, 100);
     s.busiestDay = Object.entries(s.byDay).sort((a, b) => b[1] - a[1])[0] || null;
     delete s.byDay;
     store.set(this.key(y), s);
@@ -93,16 +100,49 @@ const topOf = (o, n) => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, n
 const MONTHS = Array.from({ length: 12 }, (_, i) => new Date(2000, i, 1).toLocaleDateString(undefined, { month: 'short' }));
 const WEEKDAYS = Array.from({ length: 7 }, (_, i) => new Date(2000, 0, 2 + i).toLocaleDateString(undefined, { weekday: 'short' }));   // 2 Jan 2000 was a Sunday
 
-// Albums (library matches) for a list of [artist·release, plays].
+// One album can stand in a list under several artists: a listen names the artist of the SONG, guests included ("Rosa Teles",
+// "Rosa Teles feat. X"). Entries [key, plays] (most plays first) with the same album name, both studio or both live, are one
+// album when the first artist of one is among the artists of the other: [{ plays: all of them, of: [the entries] }], most
+// plays first. Asks nobody anything.
+function addUpAlbums(entries) {
+  const out = [], byName = new Map();
+  for (const e of entries) {
+    const { artist, name } = splitKey(e[0]), title = norm(name) + '|' + version(name), who = eachArtist(artist);
+    const same = byName.get(title) || [];
+    const hit = same.find((x) => who.includes(x.who[0]) || x.who.includes(who[0]));
+    if (hit) { hit.plays += e[1]; hit.of.push(e); continue; }
+    const x = { plays: e[1], of: [e], who };
+    byName.set(title, same.concat(x)); out.push(x);
+  }
+  return out.sort((a, b) => b.plays - a.plays);
+}
+// The entries of the n most played albums: a guest on every song makes a dozen small entries that wouldn't be among them.
+const topAlbums = (o, n) => Object.fromEntries(addUpAlbums(topOf(o, 1e9)).slice(0, n).flatMap((x) => x.of));
+
+// Albums (library matches) for a list of [artist·release, plays], most plays first. At most 40 are looked up.
 async function matchAlbums(entries, want) {
-  const out = [];
-  for (const [k, n] of entries) {
-    const { artist, name } = splitKey(k);
-    const a = await Match.album(name, artist).catch(() => null);
-    if (a && !out.some((x) => x.album.id === a.id)) out.push({ album: a, plays: n });
+  const out = [], todo = addUpAlbums(entries).slice(0, 40);
+  while (todo.length) {
+    const x = todo.shift();
+    let a = null, title;
+    // (the other spellings ask Navidrome the same question, so they are answered from memory)
+    for (const [k] of x.of) { const { artist, name } = splitKey(k); title = name; a = await Match.album(name, artist).catch(() => null); if (a) break; }
+    if (!a || a.id === x.not) continue;
+    // Now the album's own artists are known: "Duets" by A & C is not the "Duets" by A & B in the library. A guest on a song
+    // changes nothing: "A feat. C" can be a song of the album by A & B.
+    const own = eachArtist(a.artist), within = (p, q) => p.every((y) => q.includes(y));
+    const fits = ([k]) => { const { artist } = splitKey(k); return within(own, eachArtist(artist)) || within(eachArtist(artist.split(/\s\(?(?:featuring|feat|ft|with)\b/i)[0]), own); };
+    const plays = x.of.filter(fits).reduce((t, [, n]) => t + n, 0) || x.plays;
+    // What was left out may be another artist's album of the same name ("Greatest Hits"): looked up on its own.
+    if (plays < x.plays) {
+      todo.push(...addUpAlbums(x.of.filter((e) => !fits(e))).map((y) => ({ ...y, not: a.id })));
+      todo.sort((p, q) => q.plays - p.plays);
+    }
+    const had = out.find((o) => o.album.id === a.id);
+    if (!had) out.push({ album: a, plays, version: version(title) }); else if (had.version === version(title)) had.plays += plays;
     if (out.length >= want) break;
   }
-  return out;
+  return out.sort((x, y) => y.plays - x.plays);
 }
 
 /* ================= On this day (Home) ================= */
@@ -170,7 +210,7 @@ View.year = async (main, params, yArg) => {
     if (!live()) return;
     const p = $('#year-progress');
     if (p && !store.get(Listens.key(e))) p.textContent = `Reading ${e} too, to find the artists you discovered in ${y}…`;
-    const es = await Listens.year(e).catch(() => null);
+    const es = await Listens.year(e, null, true).catch(() => null);
     if (es) Object.keys(es.artists).forEach((a) => seenBefore.add(norm(a)));
   }
   if (!live()) return;
@@ -185,7 +225,7 @@ View.year = async (main, params, yArg) => {
   $('#year-progress').textContent = 'Matching your favourites to your library…';
 
   const [albumsTop, songsTop] = await Promise.all([
-    matchAlbums(topOf(s.albums, 40), 12),
+    matchAlbums(topOf(s.albums, 1e9), 12),
     Match.many(topOf(s.songs, 40).map(([k]) => { const { artist, name } = splitKey(k); return { artist, title: name }; })).catch(() => []),
   ]);
   if (!live()) return;
@@ -220,7 +260,7 @@ View.year = async (main, params, yArg) => {
         </div>
         <div class="feature-strip">${[
           cell(s.plays.toLocaleString(), 'plays'),
-          hours != null ? cell(hours.toLocaleString(), 'hours, about') : cell(Object.keys(s.albums).length >= 60 ? '60+' : String(Object.keys(s.albums).length), 'albums'),
+          hours != null ? cell(hours.toLocaleString(), 'hours, about') : cell(s.albumN.toLocaleString(), 'albums'),
           cell(Object.keys(s.artists).length.toLocaleString(), 'artists'),
           earlier.length ? cell(newArtists.length.toLocaleString(), 'new to you') : cell(MONTHS[busiestMonth], 'busiest month'),
         ].join('')}</div>

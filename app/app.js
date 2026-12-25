@@ -1,6 +1,13 @@
 /* Maré — a Navidrome (Subsonic / OpenSubsonic) web client. */
 'use strict';
-window.MARE_VERSION = '1.10.1';
+window.MARE_VERSION = '1.11.0';
+// Opened in the very second the server exchanged its files, the page can be of one release and its scripts of another:
+// then once more, from the start.
+try {
+  if (window.MARE_V && window.MARE_V !== window.MARE_VERSION && sessionStorage.getItem('mare.mix') !== window.MARE_VERSION) {
+    sessionStorage.setItem('mare.mix', window.MARE_VERSION); location.reload();
+  }
+} catch { /* no storage: as it is */ }
 
 /* ================= Utilities ================= */
 
@@ -240,7 +247,11 @@ const API = {
     }
     if (SignIn.at && !res.headers.get('X-Mare-Offline') && method === 'ping') SignIn.accepted();
     if (res.headers.get('X-Mare-Offline')) Object.defineProperty(body, 'fromMemory', { value: true }); // service worker, server unreachable
-    else if (cache) this.cache.set(key, { t: Date.now(), v: body });
+    else if (cache) {
+      // Nobody asks for an answer older than half an hour: without this an app left open for days keeps all of them.
+      for (const [k, x] of this.cache) if (Date.now() - x.t > 30 * MIN) this.cache.delete(k);
+      this.cache.set(key, { t: Date.now(), v: body });
+    }
     return body;
   },
   bust() { this.cache.clear(); },
@@ -455,6 +466,17 @@ function section(title, body, link) {
 }
 const shelf = (items, card = albumCard) => items.length ? `<div class="shelf">${items.map(card).join('')}</div>` : '';
 const grid = (items, card = albumCard) => `<div class="grid">${items.map(card).join('')}</div>`;
+// The same for a list that may be very long (a decade, a label), put in the place of el: 60 cards, and the next 60 when
+// the end comes near (UI.watchMore presses the button). Everything is known already, so nothing is asked for.
+function longGrid(el, items, card = albumCard) {
+  let n = 60;
+  el.outerHTML = `<div id="album-grid" class="grid">${items.slice(0, n).map((x) => card(x)).join('')}</div>
+    <div class="load-more"><button class="btn" id="more"${items.length > n ? '' : ' hidden'}>Load more</button></div>`;
+  $('#more').onclick = () => {
+    $('#album-grid').insertAdjacentHTML('beforeend', items.slice(n, n += 60).map((x) => card(x)).join(''));
+    $('#more').hidden = n >= items.length;
+  };
+}
 
 // into: the id of a list drawn before (a long page loading in steps): these songs join it, so a row plays on through
 // everything loaded and the numbers keep counting.
@@ -507,15 +529,27 @@ function trackRows(songs, { art = false, album = true, numbers = 'track', discs 
 // Capitals with accents (Ã, Ç, É) are taller than the tight lines of the big titles: they get a little more room.
 const accented = (t) => /[\u0300-\u036f]/.test(String(t || '').normalize('NFD'));
 // A big title whose longest word is wider than its column gets smaller until it fits (it was cut in the middle: "SAUDAD-E").
+const titles = new Set();   // the ones on the page: fitted again when the window gets another width (a turned iPad)
+let titleWidth = window.innerWidth, titleTimer = 0;
+window.addEventListener('resize', () => {
+  clearTimeout(titleTimer);
+  titleTimer = setTimeout(() => { if (window.innerWidth !== titleWidth) { titleWidth = window.innerWidth; [...titles].forEach((el) => fitTitle(el)); } }, 120);
+});
 function fitTitle(el) {
   if (!el) return;
+  titles.forEach((x) => { if (!x.isConnected) titles.delete(x); });
+  if (!el.isConnected) return;
+  titles.add(el);
+  // "Electroacoustic/Avantgarde" may go on below after the slash
+  if (!el.children.length && /\S\/\S/.test(el.textContent)) el.innerHTML = esc(el.textContent).replace(/\//g, '/<wbr>');
   const fit = () => {
     el.style.fontSize = '';
     const size = parseFloat(getComputedStyle(el).fontSize), room = el.clientWidth;   // before the word may stretch the column
-    el.style.overflowWrap = 'normal'; el.style.width = 'min-content';
+    const free = { overflowWrap: 'normal', hyphens: 'manual', width: 'min-content', maxWidth: 'none', flex: 'none' };   // as wide as its longest word
+    Object.assign(el.style, free);
     const word = el.getBoundingClientRect().width;
-    el.style.overflowWrap = el.style.width = '';
-    if (word > room) el.style.fontSize = Math.max(34, Math.floor(size * room / word) - 1) + 'px';
+    for (const k in free) el.style[k] = '';
+    if (word > room) el.style.fontSize = Math.max(28, Math.floor(size * room / word) - 1) + 'px';
   };
   fit();
   if (document.fonts && document.fonts.status !== 'loaded') document.fonts.ready.then(() => el.isConnected && fit());
@@ -1624,10 +1658,10 @@ View.albums = async (main, params) => {
   const byLetter = sort === 'alphabeticalByName' ? (a) => a.name : sort === 'alphabeticalByArtist' ? (a) => a.artist : null;
   let letter = null;
   let offset = 0;
-  const size = 60;
+  const size = 60, route = UI.route;
   const more = async () => {
     const list = await albums(sort, size, offset);
-    if (UI.route.name !== 'albums') return;
+    if (UI.route !== route) return;   // left, or left and opened again: that page has a list of its own
     $('#album-grid').insertAdjacentHTML('beforeend', list.map((a) => {
       const l = byLetter && firstLetter(byLetter(a));
       const head = l && l !== letter ? `<h2 class="az-head">${esc(letter = l)}</h2>` : '';
@@ -1652,9 +1686,6 @@ View.album = async (main, params, id) => {
   const starred = !!a.starred;
   if (starred) UI.starredAlbums.add(a.id); else UI.starredAlbums.delete(a.id);
   const total = songs.reduce((t, s) => t + (s.duration || 0), 0);
-  const genre = a.genre || songs.find((s) => s.genre)?.genre;
-  const plays = songs.reduce((t, s) => t + (s.playCount || 0), 0);
-  const meta = [a.year, genre, plays && `${plural(plays, 'song')} played`].filter(Boolean).join(' · ');
   main.innerHTML = `<article class="sleeve">
       <header class="sleeve-front">
         <div class="art">${artImg(a.coverArt, 600, a.name)}</div>
@@ -1662,7 +1693,7 @@ View.album = async (main, params, id) => {
           <div class="detail-kicker">${a.isCompilation ? 'Compilation' : 'Album'}</div>
           <h1${titleSize(a.name)}>${esc(a.name)}</h1>
           ${a.artistId ? `<a class="detail-artist" href="#/artist/${esc(a.artistId)}">${esc(a.artist)}</a>` : `<div class="detail-artist">${esc(a.artist || '')}</div>`}
-          <div class="detail-meta">${esc(meta)}</div>
+          <div class="detail-meta">${albumMeta(a, songs)}</div>
           ${typeof Rating !== 'undefined' ? `<div class="album-rate"><span class="label">Your rating</span>${Rating.stars(a.userRating || 0, `data-kind="album" data-id="${esc(a.id)}"`)}</div>` : ''}
         </div>
       </header>
@@ -1681,6 +1712,7 @@ View.album = async (main, params, id) => {
     <div id="album-more"></div>`;
   if (UI.vt) $('.sleeve-front .art', main).style.viewTransitionName = 'cover';
   applyTint($('.sleeve-front', main), API.cover(a.coverArt, 300));
+  fitTitle($('.sleeve-front h1', main));
   markPlaying();
   // Liner notes: Navidrome's album description (from its metadata agents), when there is one.
   API.call('getAlbumInfo2', { id }, { cache: 30 * MIN }).then((r) => {
@@ -1695,40 +1727,6 @@ View.album = async (main, params, id) => {
     }).catch(() => {});
   }
 };
-
-// Credits, the way the back of a sleeve prints them. Only what the files actually say.
-function creditsHtml(a, songs) {
-  const out = [];
-  const date = (d) => d && d.year ? new Date(d.year, (d.month || 1) - 1, d.day || 1)
-    .toLocaleDateString(undefined, d.day ? { day: 'numeric', month: 'long', year: 'numeric' } : d.month ? { month: 'long', year: 'numeric' } : { year: 'numeric' }) : '';
-  const rel = date(a.releaseDate), orig = date(a.originalReleaseDate);
-  if (rel) out.push(['Released', rel]);
-  if (orig && a.originalReleaseDate.year !== a.releaseDate?.year) out.push(['First released', orig]);
-  const labels = (a.recordLabels || []).map((l) => l.name).filter(Boolean);
-  if (labels.length) out.push([labels.length > 1 ? 'Labels' : 'Label', labels.join(', ')]);
-  const genres = (a.genres || []).map((g) => g.name).filter(Boolean);
-  if (genres.length > 1) out.push(['Genres', genres.join(', ')]);
-  const names = {
-    composer: 'Composer', lyricist: 'Lyrics', arranger: 'Arranger', conductor: 'Conductor', producer: 'Producer',
-    engineer: 'Engineer', mixer: 'Mixed by', remixer: 'Remixer', director: 'Director', djmixer: 'DJ mix',
-  };
-  const roles = new Map();
-  const add = (label, name) => { if (!name) return; if (!roles.has(label)) roles.set(label, new Set()); roles.get(label).add(name); };
-  for (const s of songs) {
-    if (s.contributors?.length) {
-      for (const c of s.contributors) {
-        const r = String(c.role || '').toLowerCase();
-        if (r === 'performer') add(c.subRole ? c.subRole.charAt(0).toUpperCase() + c.subRole.slice(1) : 'Performer', c.artist?.name);
-        else if (names[r]) add(names[r], c.artist?.name);
-      }
-    } else if (s.displayComposer) add('Composer', s.displayComposer);
-  }
-  for (const [label, set] of [...roles].slice(0, 12)) {
-    const list = [...set];
-    out.push([list.length > 1 && /er$/.test(label) ? label + 's' : label, list.length > 5 ? `${list.slice(0, 4).join(', ')} and ${list.length - 4} more` : list.join(', ')]);
-  }
-  return out.length ? `<dl class="credits">${out.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>` : '';
-}
 
 View.artists = async (main) => {
   main.innerHTML = `<h1 class="page-title">Artists</h1><div id="artist-grid">${skeletonShelf()}</div>`;
@@ -1811,10 +1809,10 @@ View.songs = async (main) => {
     <button class="btn btn-primary" data-act="mix-library">${icon('shuffle')}Shuffle all</button></div>
     <div id="song-list"></div><div class="load-more"><button class="btn" id="more" hidden>Load more</button></div>`;
   let offset = 0, listId = null;
-  const size = View.songs.size || 100;   // (a test sets a smaller page)
+  const size = View.songs.size || 100, route = UI.route;   // (a test sets a smaller page)
   const more = async () => {
     const r = await API.call('search3', { query: '', songCount: size, songOffset: offset, albumCount: 0, artistCount: 0 });
-    if (UI.route.name !== 'songs') return;
+    if (UI.route !== route) return;
     const songs = r.searchResult3?.song || [];
     // One list for the whole page: a row plays on through every song loaded so far.
     $('#song-list').insertAdjacentHTML('beforeend', trackRows(songs, { art: true, numbers: 'index', into: listId }));
@@ -1828,9 +1826,10 @@ View.songs = async (main) => {
 };
 
 View.playlists = async (main) => {
+  const route = UI.route;
   main.innerHTML = `<h1 class="page-title">Playlists</h1><div id="pl"></div>`;
   const r = await API.call('getPlaylists', {}, { cache: MIN });
-  if (UI.route.name !== 'playlists') return;
+  if (UI.route !== route) return;
   const list = r.playlists?.playlist || [];
   $('#pl').outerHTML = list.length ? grid(list, playlistCard) : '<div class="empty"><h3>No playlists yet</h3><p>Playlists you make in Navidrome show up here.</p></div>';
 };
@@ -1875,22 +1874,40 @@ View.favorites = async (main) => {
   markPlaying();
 };
 
+// Every album of a genre, loaded in steps like the Albums page (a big genre has hundreds).
 View.genre = async (main, params, name) => {
   name = decodeURIComponent(name);
-  main.innerHTML = `<div class="page-head"><h1 class="page-title">${esc(name)}</h1>
-    <div class="detail-actions"><button class="btn btn-primary" data-act="radio-genre" data-id="${esc(name)}">${icon('radio')}${esc(name)} Radio</button></div></div><div id="g"></div>`;
-  const list = await albums('byGenre', 120, 0, { genre: name });
-  if (UI.route.id !== encodeURIComponent(name) && UI.route.id !== name) return;
-  $('#g').outerHTML = list.length ? grid(list) : '<div class="empty"><h3>No albums in this genre</h3></div>';
+  const route = UI.route;
+  main.innerHTML = `<div class="page-head"><h1 class="page-title anyname ${titleSize(name).replace(/^ class="|"$/g, '')}">${esc(name)}</h1>
+    <div class="detail-actions"><button class="btn btn-primary" data-act="radio-genre" data-id="${esc(name)}">${icon('radio')}${esc(name)} Radio</button></div></div>
+    <div id="album-grid" class="grid"></div><div class="load-more"><button class="btn" id="more" hidden>Load more</button></div>`;
+  fitTitle($('.page-title', main));
+  let offset = 0;
+  const size = 60;
+  const more = async () => {
+    const list = await albums('byGenre', size, offset, { genre: name });
+    if (UI.route !== route) return;   // another page (or another genre) was opened meanwhile
+    $('#album-grid').insertAdjacentHTML('beforeend', list.map((a) => albumCard(a)).join(''));
+    offset += list.length;
+    $('#more').hidden = list.length < size;
+    if (!offset) $('#album-grid').outerHTML = '<div class="empty"><h3>No albums in this genre</h3></div>';
+  };
+  $('#more').onclick = () => run(more);
+  await more();
 };
 
 View.decade = async (main, params, start) => {
-  const from = parseInt(start, 10) || 2000, to = from + 9;
+  const from = parseInt(start, 10) || 2000, to = from + 9, route = UI.route;
   main.innerHTML = `<div class="page-head"><h1 class="page-title">The ${from}s</h1>
     <div class="detail-actions"><button class="btn btn-primary" data-act="radio-decade" data-id="${from}">${icon('radio')}${from}s Radio</button></div></div><div id="d"></div>`;
-  const list = await albums('byYear', 200, 0, { fromYear: from, toYear: to });
-  if (UI.route.id !== start) return;
-  $('#d').outerHTML = list.length ? grid(shuffleArr(list).slice(0, 120)) : '<div class="empty"><h3>Nothing from this decade yet</h3></div>';
+  // From the catalog: every album, by the year its own page shows. Navidrome's list goes by the year of the release (a
+  // 1975 record reissued in 2015 is missing from the seventies) and stops at the 200 oldest, so it only stands in until
+  // the library has been read.
+  const list = Catalog.named() ? Catalog.byYear(from, to)
+    : shuffleArr(await albums('byYear', 200, 0, { fromYear: from, toYear: to })).slice(0, 120);
+  if (UI.route !== route) return;
+  if (list.length) longGrid($('#d'), list, Names.yearCard);
+  else $('#d').outerHTML = '<div class="empty"><h3>Nothing from this decade yet</h3></div>';
 };
 
 View.library = async (main) => {
@@ -1957,7 +1974,7 @@ async function searchResults(q) {
     so[0] && { kind: 'song', v: so[0], r: rank(so[0].title) }].filter(Boolean).sort((a, b) => a.r - b.r)[0];
   const t = top.v;
   const topHtml = `<a class="top-result" href="${top.kind === 'artist' ? '#/artist/' + esc(t.id) : top.kind === 'album' ? '#/album/' + esc(t.id) : '#/album/' + esc(t.albumId)}">
-      <div class="art${top.kind === 'artist' ? '" style="border-radius:50%' : ''}">${artImg(t.coverArt, 200)}</div>
+      <div class="art${top.kind === 'artist' ? '" style="border-radius:50%' : ''}">${t.coverArt || top.kind !== 'artist' ? artImg(t.coverArt, 200) : `<div class="art-fallback">${icon('artist')}</div>`}</div>
       <div><h3>${esc(t.name || t.title)}</h3><p>${top.kind === 'artist' ? 'Artist' : top.kind === 'album' ? 'Album · ' + esc(t.artist) : 'Song · ' + esc(t.artist)}</p></div>
     </a>`;
   box.innerHTML = `<div class="search-split">
@@ -2010,7 +2027,8 @@ const UI = {
     const img = this.coverFrom;
     this.coverFrom = null;
     let p;
-    const start = () => { p = view(main, r.params, r.id); return p; };
+    // (the cover animation calls this a moment later: by then the listener may have gone back already)
+    const start = () => { p = this.route === r ? view(main, r.params, r.id) : Promise.resolve(); return p; };
     // Not on iPhone/iPad: the snapshot it takes of the whole page made opening an album feel slow there.
     if (img && img.isConnected && r.name === 'album' && document.startViewTransition && !Player.volLocked && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
       img.style.viewTransitionName = 'cover';
@@ -2027,24 +2045,51 @@ const UI = {
       if (turned) { main.classList.remove('turn'); void main.offsetWidth; main.classList.add('turn'); }
       start();
     }
-    try { await p; this.backButton(r, main, true); this.restoreScroll(); }
+    // A page that was left before it was ready has nothing more to say: the screen belongs to the next one.
+    try { await p; if (this.route !== r) return; this.backButton(r, main, true); this.restoreScroll(); }
     catch (e) {
+      if (this.route !== r) return;
       main.innerHTML = `<div class="empty"><h3>Couldn't load this page</h3><p>${esc(e.message)}</p><button class="btn" data-act="reload">Try again</button></div>`;
     }
   },
 
   // Phone: a back arrow on every page that isn't one of the three tabs. Pages that open with a colour header to the
   // top edge (album, artist, playlist) carry it on that header; the others make room for it above their title.
-  trail: [location.hash], scrolls: {}, backTo: 0,
+  trail: [location.hash], scrolls: {}, backTo: null, pressed: null,
+  // Where the page on screen is scrolled to, and the link that was pressed on it (or the one in the middle of the screen)
+  // with its height: rows that haven't been seen yet only have a guessed height, so the number alone lands beside it.
+  place(next) {
+    const m = $('#main'), box = m.getBoundingClientRect(), links = 'a[href^="#/"]';
+    let a = this.pressed;
+    this.pressed = null;
+    if (!a || !m.contains(a) || a.getAttribute('href') !== next) {
+      const mid = m.scrollTop && document.elementFromPoint(box.left + box.width * .3, box.top + box.height / 2);
+      const el = mid && m.contains(mid) && mid.closest(`${links}, .card, .track`);
+      a = el ? (el.matches(links) ? el : $(links, el)) : null;
+    }
+    const href = a && a.getAttribute('href');
+    return { top: m.scrollTop, href, nth: a ? this.links(href).indexOf(a) : 0, y: a ? a.getBoundingClientRect().top : 0 };
+  },
+  links: (href) => $$('#main a[href]').filter((x) => x.getAttribute('href') === href),
   // Going back: scroll to where the page was. Long lists draw (and load more) in steps, so keep trying for a moment.
   restoreScroll() {
-    const y = this.backTo, m = $('#main'), t0 = Date.now(), h = location.hash;
-    this.backTo = 0;
-    if (!y) return;
+    const to = this.backTo, m = $('#main'), t0 = Date.now(), h = location.hash;
+    this.backTo = null;
+    const keys = this.byKey;   // somebody who goes by the keyboard also gets the focus back on the link they pressed
+    if (!to || (!to.top && !keys)) return;
+    let calm = 0, own = false;   // own: the listener took over: from the first touch or turn of the wheel the page is theirs
+    const mine = () => { own = true; };
+    for (const ev of ['touchstart', 'wheel', 'pointerdown', 'keydown']) m.addEventListener(ev, mine, { once: true, passive: true });
     const step = () => {
-      if (location.hash !== h) return;
-      m.style.scrollBehavior = 'auto'; m.scrollTop = y; m.style.scrollBehavior = '';
-      if (Math.abs(m.scrollTop - y) > 4 && Date.now() - t0 < 3000) setTimeout(step, 100);
+      if (own || location.hash !== h) return;
+      const link = to.href ? this.links(to.href)[to.nth] : null;
+      let y = link && to.top ? m.scrollTop + link.getBoundingClientRect().top - to.y : to.top;
+      if (Math.abs(y - to.top) > Math.max(m.clientHeight, to.top * .15)) y = to.top;   // the list has changed: that link moved elsewhere
+      const off = y - m.scrollTop;
+      if (Math.abs(off) > 1) { m.style.scrollBehavior = 'auto'; m.scrollTop = y; m.style.scrollBehavior = ''; }
+      calm = Math.abs(off) > 1 ? 0 : calm + 1;
+      if (keys && link && calm === 1 && (!document.activeElement || document.activeElement === document.body || document.activeElement === m)) link.focus({ preventScroll: true });
+      if (calm < 8 && Date.now() - t0 < 3000) setTimeout(step, calm ? 80 : 30);   // (rows above it may still take their real height)
     };
     step();
   },
@@ -2254,8 +2299,9 @@ const actions = {
   'bio-more': (el) => { const b = el.previousElementSibling; b?.classList.toggle('clamped'); el.textContent = b?.classList.contains('clamped') ? 'Read more' : 'Show less'; },
 };
 
-// Remember which cover was clicked, so it can grow into the album page.
+// Remember which link was pressed (Back puts it at the same height) and which cover, so it can grow into the album page.
 document.addEventListener('click', (e) => {
+  UI.pressed = e.target.closest('a[href^="#/"]');
   const a = e.target.closest('a[href^="#/album/"]');
   UI.coverFrom = a && !e.target.closest('[data-act]') ? $('.art img', a) || (a.matches('.art') ? $('img', a) : null) : null;
 }, true);
@@ -2341,11 +2387,11 @@ function onHash() {
   if (!$('#np').hidden) { $('#np').hidden = true; UI.block(); }
   // The pages opened in this visit, so the back arrow knows whether there is anything to go back to.
   const t = UI.trail, h = location.hash;
-  UI.scrolls[t[t.length - 1]] = $('#main').scrollTop;   // where the page we leave was scrolled to
+  UI.scrolls[t[t.length - 1]] = UI.place(h);
   const back = t.length > 1 && t[t.length - 2] === h;
   if (back) t.pop(); else if (t[t.length - 1] !== h) t.push(h);
-  UI.backTo = back ? UI.scrolls[h] || 0 : 0;
-  UI.navs = (UI.navs || 0) + 1;   // a new visit (the globe opens un-zoomed on each)   // going back lands where you were (long lists of albums, artists…)
+  UI.backTo = back ? UI.scrolls[h] || null : null;   // going back lands where you were (long lists of albums, artists…)
+  UI.navs = (UI.navs || 0) + 1;   // a new visit (the globe opens un-zoomed on each)
   UI.render();
 }
 window.addEventListener('hashchange', onHash);
