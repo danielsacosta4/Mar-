@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # The container's self-update (mare-update + mare.sh --apply), exercised in a scratch folder: nothing outside it is
-# touched. "GitHub" is a local web server; caddy and systemctl are stand-ins that only record what they were asked
-# (the units of the listening history are also checked with systemd-analyze, when this machine has it).
+# touched. "GitHub" is a local web server; caddy and systemctl are stand-ins that only record what they were asked.
 #   test/test_selfupdate.sh        (needs ./mare.sh built by build/build.sh)
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -16,35 +15,16 @@ appv() { grep -o "MARE_VERSION = '[^']*'" "$R/var/www/mare/app.js" | cut -d"'" -
 # --- stand-ins
 mkdir -p "$BIN" "$G/raw/app" "$R/etc/caddy" "$R/var/www/mare"
 printf '#!/bin/bash\necho "caddy $*" >> %q\n[[ -f %q ]] && exit 1\nexit 0\n' "$T/calls.log" "$T/caddy-rejects" > "$BIN/caddy"
-# systemctl also notes when somebody waits for the history's services (that could take as long as apt does), and makes the
-# link that "enable" makes. apt-get brings Python when $T/apt-works exists; df says how many MB are free ($T/free).
-cat > "$BIN/systemctl" <<EOF
-#!/bin/bash
-echo "systemctl \$*" >> "$T/calls.log"
-[[ \$* == *mare-story* && \$* =~ (start|--now|stop) && \$* != *--no-block* ]] && echo "WAITED \$*" >> "$T/calls.log"
-if [[ \$* == "enable -q mare-story.service" ]]; then
-  mkdir -p "$R/etc/systemd/system/multi-user.target.wants"; touch "$R/etc/systemd/system/multi-user.target.wants/mare-story.service"
-fi
-exit 0
-EOF
-cat > "$BIN/apt-get" <<EOF
-#!/bin/bash
-echo "apt-get \$*" >> "$T/calls.log"
-[[ \$* == *" install "* ]] || exit 0
-[[ -f "$T/apt-works" ]] || { echo "E: Unable to fetch some archives" >&2; exit 100; }
-mkdir -p "$R/usr/bin"; ln -sf "$(command -v python3)" "$R/usr/bin/python3"
-EOF
-printf '#!/bin/bash\necho "dpkg $*" >> %q\n' "$T/calls.log" > "$BIN/dpkg"
-printf '#!/bin/bash\necho Avail; cat %q 2>/dev/null || echo 900\n' "$T/free" > "$BIN/df"
+printf '#!/bin/bash\necho "systemctl $*" >> %q\nexit 0\n' "$T/calls.log" > "$BIN/systemctl"
 # sync notes which version is in place while it runs; cp fails while "$T/full" is there (a full disk)
 printf '#!/bin/bash\necho "sync $* | $(grep -o "MARE_VERSION = [^;]*" %q)" >> %q\n' "$R/var/www/mare/app.js" "$T/calls.log" > "$BIN/sync"
 printf '#!/bin/bash\n[[ -f %q ]] && { echo "cp: No space left on device" >&2; exit 1; }\nexec /bin/cp "$@"\n' "$T/full" > "$BIN/cp"
 chmod +x "$BIN"/*; export PATH="$BIN:$PATH"
 
 # --- a release = this repository's app + mare.sh, at a given version number
-release() {   # release VERSION [INSTALLER] -> $G/src.tgz and the version GitHub shows
+release() {   # release VERSION -> $G/src.tgz and the version GitHub shows
   local d=$T/rel/Mar--main; rm -rf "$T/rel"; mkdir -p "$d"
-  cp -a app "$d/"; cp "${2:-mare.sh}" "$d/mare.sh"
+  cp -a app mare.sh "$d/"
   sed -i "s/MARE_VERSION = '[^']*'/MARE_VERSION = '$1'/" "$d/app/app.js"
   sed -i "s/const VERSION = '[^']*'/const VERSION = '$1'/" "$d/app/sw.js"
   { printf '\n/* '; head -c 400000 /dev/zero | tr '\0' x; printf ' */\n'; } >> "$d/app/app.js"   # bigger than today's: the check that it opens must read any size (1.10.1)
@@ -143,79 +123,6 @@ release 5.0.9; touch "$T/full"; bash "$UPD" >/dev/null 2>&1
 check "no room on the disk: nothing changes, and Settings says why" '[[ $(appv) == 5.0.7 && $(state) == failed ]] && grep -q "not enough room" "$W/mare/update.json"'
 rm -f "$T/full"; bash "$UPD" >/dev/null 2>&1
 check "with room again the same release is tried again" '[[ $(appv) == 5.0.9 && $(state) == updated ]]'
-
-echo "== 7. the listening history's program (mare-story): there, and never in the way"
-SYS=$R/etc/systemd/system; ON=$SYS/multi-user.target.wants/mare-story.service
-mark() { MARK=$(wc -l < "$T/calls.log"); }
-asked() { tail -n +$((MARK + 1)) "$T/calls.log" | grep -c -- "$1"; }      # how often since mark
-ASK="^systemctl start --no-block mare-story-setup.service"; AGAIN="^systemctl restart --no-block mare-story.service"
-setup() { bash -c 'exec -a mare-story-setup sh "$0"' "$R/usr/local/bin/mare-story-setup" >"$T/setup.log" 2>&1; }
-# (A problem here right after editing build/mare-story.py means: run build/build.sh first.)
-check "program, setup job and both units are installed, nothing half-written left behind" \
-  'cmp -s build/mare-story.py "$R/usr/local/bin/mare-story" && [[ -x $R/usr/local/bin/mare-story && -x $R/usr/local/bin/mare-story-setup && -f $SYS/mare-story.service && -f $SYS/mare-story-setup.service ]] && ! ls "$R"/usr/local/bin/*.new "$SYS"/*.new "$R"/etc/*.new >/dev/null 2>&1'
-check "it runs as the user mare, comes back for ever, is stopped before Caddy when memory runs out, and mounts nothing" \
-  'grep -qx "User=mare" "$SYS/mare-story.service" && grep -qx "Restart=always" "$SYS/mare-story.service" && grep -qx "StartLimitIntervalSec=0" "$SYS/mare-story.service" && grep -qx "OOMScoreAdjust=500" "$SYS/mare-story.service" && ! grep -Eq "^(Private|Protect(System|Home|Proc|Kernel|Control)|ProcSubset|ReadOnly|ReadWrite|Bind|Inaccessible)" "$SYS/mare-story.service"'
-if command -v systemd-analyze >/dev/null; then
-  mkdir -p "$T/units"; cp "$SYS/mare-story.service" "$T/units/"
-  sed "s#=/usr/local/bin/#=$R/usr/local/bin/#" "$SYS/mare-story-setup.service" > "$T/units/mare-story-setup.service"
-  systemd-analyze verify --man=no "$T"/units/*.service >"$T/verify.log" 2>&1; echo "exit $?" >>"$T/verify.log"
-  check "systemd finds nothing to say about the units" '[[ $(cat "$T/verify.log") == "exit 0" ]]'; grep -v "^exit 0" "$T/verify.log"
-else echo "  (left out: no systemd-analyze here)"; fi
-
-mark; bash "$UPD"
-check "no Python yet: the hourly check asks for it again, and still says all is well" '[[ $(asked "$ASK") == 1 && $(state) == current ]]'
-printf 'MARE_PIN=abc123\n' >> "$R/etc/mare.conf"; mark; bash "$UPD"; sed -i '/^MARE_PIN=/d' "$R/etc/mare.conf"
-check "also when the version is pinned" '[[ $(asked "$ASK") == 1 && $(state) == pinned ]]'
-mark; release 5.1.0; bash "$UPD" >/dev/null 2>&1
-check "a release installs without Python, says updated, and leaves the history alone" '[[ $(appv) == 5.1.0 && $(state) == updated && $(asked "$AGAIN") == 0 ]] && (( $(asked "$ASK") >= 1 ))'
-echo 100 > "$T/free"; mark; setup; code=$?; rm "$T/free"
-check "setup with a nearly full disk: installs nothing, says why" '[[ $code != 0 && $(asked "^apt-get") == 0 && ! -e $ON ]] && grep -q "Less than 150 MB" "$T/setup.log"'
-mark; setup; code=$?
-check "setup without internet: fails, switches nothing on" '[[ $code != 0 && ! -e $ON && $(asked "mare-story") == 0 ]] && grep -q "Python is not there yet" "$T/setup.log"'
-check "it repairs an installation that was cut off before it uses apt, and waits for another apt" \
-  '[[ $(tail -n +$((MARK + 1)) "$T/calls.log" | head -1) == dpkg*"--configure -a" ]] && (( $(asked "^apt-get.*DPkg::Lock::Timeout=.* install") == 1 ))'
-mkdir -p "$R/usr/bin"; printf '#!/bin/sh\nexit 1\n' > "$R/usr/bin/python3"; chmod +x "$R/usr/bin/python3"; mark; bash "$UPD"; setup
-check "Python only half there: setup is asked for again and goes to apt" '[[ $(asked "$ASK") == 1 && $(asked "^apt-get.* install") == 1 && ! -e $ON ]]'
-touch "$T/apt-works"; mark; setup; code=$?
-check "Python arrives: the program is switched on and started" '[[ $code == 0 && -e $ON && $(asked "^systemctl start --no-block mare-story.service") == 1 ]]'
-mark; bash "$UPD"; check "from then on the hourly check leaves it alone" '[[ $(asked mare-story) == 0 && $(state) == current ]]'
-
-mkdir -p "$R/var/lib/mare/story"; echo "ten years of plays" > "$R/var/lib/mare/story/history.db"
-mark; release 5.1.1; bash "$UPD" >/dev/null 2>&1
-check "a release with the same program doesn't restart it" '[[ $(appv) == 5.1.1 && $(asked "$AGAIN") == 0 && $(asked "$ASK") == 0 ]]'
-sed "/<<'MARE_STORY_PY'/a # another program" mare.sh > "$T/other-program"; sed 's/^RestartSec=30s/RestartSec=31s/' mare.sh > "$T/other-unit"
-mark; release 5.1.2 "$T/other-program"; MARE_HEALTH_URL=http://127.0.0.1:9/app.js bash "$UPD" >/dev/null 2>&1
-check "a release that doesn't open leaves the program as it was" '[[ $(appv) == 5.1.1 && $(asked "mare-story") == 0 ]] && cmp -s build/mare-story.py "$R/usr/local/bin/mare-story"'
-mark; release 5.1.3 "$T/other-program"; bash "$UPD" >/dev/null 2>&1
-check "a changed program: exactly one restart" '[[ $(appv) == 5.1.3 && $(asked "$AGAIN") == 1 ]] && head -1 "$R/usr/local/bin/mare-story" | grep -q "another program"'
-mark; release 5.1.4; bash "$UPD" >/dev/null 2>&1; one=$(asked "$AGAIN"); mark; release 5.1.5 "$T/other-unit"; bash "$UPD" >/dev/null 2>&1
-check "a changed unit: exactly one restart" '[[ $one == 1 && $(asked "$AGAIN") == 1 ]] && grep -qx "RestartSec=31s" "$SYS/mare-story.service"'
-check "the history itself is untouched by all that" '[[ $(cat "$R/var/lib/mare/story/history.db") == "ten years of plays" ]]'
-eval "$(sed -n '/^put() {/,/^}/p' mare.sh)"; echo old > "$T/f"; : | put "$T/f" 644; code=$?
-check "a file that came out empty (full disk) never replaces the old one" '[[ $code == 1 && $(cat "$T/f") == old && ! -e $T/f.new ]]'
-
-# The installers of the releases before this program: 1.10.1 and 1.11.0, from this repository's history.
-old_installer() {   # old_installer COMMIT -> the mare.sh that commit's build makes
-  git show "$1:build/mare-geo.py" > "$T/old-geo.py" 2>/dev/null && git show "$1:build/mare.sh.in" 2>/dev/null \
-    | sed -e "/^__GEO_SCRIPT__\$/{r $T/old-geo.py" -e 'd}' > "$T/old-$1" && [[ -s $T/old-$1 ]]
-}
-for o in 1.10.1:ccba389 1.11.0:366f2db; do v=${o%:*} c=${o#*:}
-  old_installer "$c" || { echo "  (left out: going back to $v, commit $c isn't in this copy of the repository)"; continue; }
-  mark; release "$v" "$T/old-$c"; bash "$UPD" >/dev/null 2>&1
-  check "back to $v: installs, the program stays and is not touched" '[[ $(appv) == $v && $(conf MARE_VERSION) == $v && $(state) == updated && $(asked mare-story) == 0 && -s $R/usr/local/bin/mare-story ]]'
-  check "  its updater knows nothing of the history (it reads the version, and rests)" '! grep -q mare-story "$UPD"'
-  mark; release "5.2.${v##*.}" "$T/other-program"; bash "$UPD" >"$T/run.log" 2>&1
-  check "  $v's own updater installs this release, once" '[[ $(appv) == 5.2.${v##*.} && $(state) == updated && $(asked "^caddy validate") == 1 ]] && ! grep -Eq "command not found|syntax error|unexpected" "$T/run.log"'
-  check "  and the program comes along" 'grep -q mare-story "$UPD" && [[ $(asked "$AGAIN") == 1 ]]'
-  release "5.3.${v##*.}"; bash "$UPD" >/dev/null 2>&1       # the ordinary program again, for the next round
-done
-rm -rf "$SYS"/mare-story* "$SYS/multi-user.target.wants" "$R"/usr/local/bin/mare-story* "$R/usr/bin/python3"
-if old_installer ccba389; then
-  cp "$T/old-ccba389" "$T/un/mare.sh"; cp -a app "$T/un/"; sed -i "s/MARE_VERSION = '[^']*'/MARE_VERSION = '1.10.1'/" "$T/un/app/app.js"; bash "$T/un/mare.sh" --apply "$T/un" >/dev/null 2>&1
-  mark; release 5.4.0; bash "$UPD" >"$T/run.log" 2>&1
-  check "a container on 1.10.1 that never had the program gets it, and asks for Python once" '[[ $(appv) == 5.4.0 && $(state) == updated && $(asked "^caddy validate") == 1 && $(asked "$ASK") == 1 ]] && cmp -s build/mare-story.py "$R/usr/local/bin/mare-story"'
-fi
-check "nobody ever waited for the history's services" '! grep "^WAITED" "$T/calls.log"'
 
 echo "RESULT: $([[ $FAIL == 0 ]] && echo OK || echo PROBLEMS)"
 exit $FAIL

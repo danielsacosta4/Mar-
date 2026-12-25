@@ -1,6 +1,6 @@
 "use strict";
 var _a, _b;
-window.MARE_VERSION = "1.11.1";
+window.MARE_VERSION = "1.11.0";
 try {
   if (window.MARE_V && window.MARE_V !== window.MARE_VERSION && sessionStorage.getItem("mare.mix") !== window.MARE_VERSION) {
     sessionStorage.setItem("mare.mix", window.MARE_VERSION);

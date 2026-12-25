@@ -1,6 +1,6 @@
 /* Maré — a Navidrome (Subsonic / OpenSubsonic) web client. */
 'use strict';
-window.MARE_VERSION = '1.11.1';
+window.MARE_VERSION = '1.11.0';
 // Opened in the very second the server exchanged its files, the page can be of one release and its scripts of another:
 // then once more, from the start.
 try {

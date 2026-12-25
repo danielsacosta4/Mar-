@@ -76,8 +76,6 @@ build/
   mare-geo.py   1.9.0: the globe's server job (Python 3, standard library only). build.sh puts it inside mare.sh
                 (`geo_script()`), which installs it as /usr/local/bin/mare-geo. Same rules as `Geo` in app/atlas.js:
                 change both together.
-  mare-story.py 1.11.1: the listening history's program (Python 3.9+, standard library only), put inside mare.sh the same way,
-                installed as /usr/local/bin/mare-story. Its first 45 lines are the interface (calls, answers, the file).
   globe.sh      Rebuilds app/globe-lib.js from npm packages (d3-geo, topojson-client, world-atlas, i18n-iso-countries).
   legacy.py     iOS 12 stand-ins added to legacy/app.css (clamp → max/min, square covers, NP cover size, inset, color-mix)
   studio.py     1.10: `python3 build/studio.py [DESIGN_DIR]` writes app/studio-display.js/.css from the design's index.html
@@ -128,9 +126,6 @@ test/
   test_round20.py 1.11: names, credits, label / year / genre / decade pages, Back's place, Your Year's album counting, the reviewers' finds (11
                   cases). Uses mock_names.py: 330 extra albums with credits, switched on by `/__names?1`. The mock now also
                   has Navidrome's "tiny words" rule (below, 1.11.0).
-  test_round21_server.py 1.11.1: build/mare-story.py (the real program) against imitations of Navidrome and ListenBrainz of its own;
-                  228 checks, ~90 s, as root (one part needs a small disk). PARTS=copies,healed … for some, MARE_PYTHON=python3.11,
-                  PARTS=real against the real Navidrome (its 20-second lock after 5 wrong sign-ins).
   run.sh          Runs all suites, JOBS (4) at a time, each with its own mock and port (~10 min); SUITES="test_core …" for
                   some. Reads the logs too: fails on any PROBLEM / FAIL line except test_round15's a, d, f; prints SKIPPED for
                   test_navidrome when the real server isn't running (test/real_navidrome.sh start first).
@@ -710,18 +705,6 @@ uses `LANG=C.UTF-8` to avoid locale noise.
   places, `MARE_REF=<commit> bash -c "$(curl -fsSL https://raw.githubusercontent.com/danielsacosta4/Mar-/<commit>/mare.sh)"`,
   because mare.sh writes the Caddyfile. **During the update's restart** a playing song pauses 5–8 s and goes on; an iPhone with
   Phone playback quality "Original" can stay stopped (as in 1.10.1: `Ahead.stallCheck` only runs with copies).
-
-- **1.11.1** "the server gets ready" (second of the three; nothing to see). **Program** `mare-story` + `mare-story.service` (user
-  mare, always on, 127.0.0.1:7345, Caddy's `/story/*`): reads the owner's ListenBrainz plays once, looks every hour for new ones,
-  hands them to every device as one file. It does nothing before `MARE_VERSION` is 1.12 (`enabled`), except looking whether
-  Navidrome and ListenBrainz can be reached: `/story/health` says so without a sign-in. Up to 10,000 plays by pages (1.2 s
-  apart), more by ListenBrainz's export (the app asks for it and hands over number + token; after three days without one the
-  newest 10,000). Files in `/var/lib/mare/story` (700). Sign-in: header `Authorization: Subsonic u=…&t=…&s=…`, checked with
-  Navidrome's ping, at most three wrong ones per name in 25 s, because Navidrome locks a name after five. The first Navidrome
-  user who starts it owns it. **Python** is probably missing in the container: `mare-story-setup.service` (root, oneshot) installs
-  it with apt; `mare-update` asks for it every hour until it is there; an update never waits for it and never fails because of
-  it. mare.sh reaches the host as ONE argument: build.sh stops at 125,000 bytes (111,409 now). Four rounds of attack before it was
-  let go: 60 or so faults, nearly all about plays going missing or a state that never heals; read the header before changing it.
 
 ## Roadmap (agreed with the owner; each needs a plan + go-ahead first)
 

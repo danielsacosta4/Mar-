@@ -44,8 +44,6 @@ if [[ -z ${SUITES:-} ]]; then
   alone test_navidrome_iphone env MARE_IPHONE=1 python3 test/test_navidrome.py "$OUT"
   # The container's self-update, in a scratch folder (needs ./mare.sh from build/build.sh).
   alone test_selfupdate bash test/test_selfupdate.sh
-  # The listening history's program, against imitations of its own (as root: one part needs a small disk of its own).
-  alone test_round21_server python3 test/test_round21_server.py
 fi
 if [[ -s $OUT/failed.txt ]]; then echo; echo "WITH PROBLEMS: $(sort "$OUT/failed.txt" | tr '\n' ' ')"; exit 1; fi
 echo; echo "All suites OK"
